@@ -4,7 +4,7 @@
 
 Record monthly electricity, natural gas and water bills inside Home Assistant, then use their consumption and cost statistics in the Energy dashboard. No bank account, cloud account or meter hardware is required.
 
-This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.4.0 is installed and accepted on the live Home Assistant 2026.10.1 system after a full backup. All 36 bills, six summary totals and six Recorder statistics were retained across the update and restart. HACS custom-repository installation was previously verified with 0.2.0; the live 0.4.0 upgrade was installed manually and 0.4.0 is now published for HACS custom repositories.
+This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.4.1 fixes stale historical statistics after bill corrections, deletion and backdated imports. Its unit and isolated SQLite Recorder tests pass; this release has not been installed or accepted on a live Home Assistant system.
 
 ## 1. What it records
 
@@ -48,6 +48,8 @@ Use the consumption period, not automatically the payment or due-date month. A b
 
 To correct a bill, enter the same resource and month again. To remove one, choose **Delete bill**, select the record and confirm. Only Energy Ledger statistics are recalculated; other integrations' history is not changed. A zero-valued deletion marker remains in local storage so old statistics can be overwritten. This is not secure erasure from Recorder history or backups.
 
+Changed bills are saved first, then the six owned statistics are cleared and rebuilt from the complete ledger. This removes stale hourly totals and former baseline points. An interrupted rebuild remains marked as pending in storage and is retried after startup or at the next hourly refresh. A repeated, identical bill does not trigger a rebuild.
+
 ### Import several bills
 
 Choose **Import bills** in Configure and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, or `gas`/`water` with `m3` (also accepts `m³`). Costs use the currency selected at setup. Decimal commas are accepted.
@@ -82,7 +84,7 @@ Unloading/removing the integration does not automatically purge its stored bills
 
 - One household and one monthly record per resource; multiple meters, tariff calculations, currency conversion and PDF parsing are not supported.
 - Currency/time zone changes do not revalue historical entries. Non-whole-hour time zones are rejected.
-- Statistics use sparse cumulative points at the baseline, each bill month and the latest completed hour. Upgrading from 0.2.x clears and rebuilds only the six Energy Ledger statistics; bill records and unrelated statistics are retained. Store `1.1` to `1.2` migration validates every record and writes the migrated payload atomically. Take a backup before upgrading and re-check the record count plus monthly/yearly totals afterward.
+- Statistics use sparse cumulative points at the baseline, each bill month and the latest completed hour. Version 0.4.1 upgrades the projection to version 3 and rebuilds only the six Energy Ledger statistics after HA starts, including history created by 0.3.x/0.4.0. Bill records and unrelated statistics are retained. The Store schema remains `1.2`; migration from `1.1` is still supported. Take a backup before upgrading and re-check the record count plus monthly/yearly totals afterward.
 - A single import is limited to 360 rows. The retained local ledger has a separate 10,000-record safety limit so a rolling 120-month entry window does not expire older valid records.
 - Empty summary totals describe an empty ledger, not proof of zero household usage.
 - If statistics do not appear, verify a bill was confirmed and Recorder is running; check HA logs for `energy_ledger`. Do not replace unrelated working Energy sources while troubleshooting.
@@ -95,4 +97,4 @@ Run the synthetic unit and contract tests from the repository root:
 python -m unittest discover -s tests -v
 ```
 
-Tests cover corrections, repeated entry, deletion, independent monthly totals, malformed input, sparse long history, incomplete hours, timezone windows, stored-row integrity, translation structure and import boundaries. Ten concurrent corrections and persistence in a second process passed in isolated real HA. The 0.2.x-to-0.3.0 Recorder projection migration and the 0.3.x-to-0.4.0 Store migration are tested separately. Version 0.4.0 live acceptance verified 36 retained bills, unchanged six summary totals, six healthy Recorder statistics and clean filtered Core logs after restart. HACS installation was previously checked with 0.2.0. These checks are not a comprehensive stress test or hassfest certification. Source-level no-network tests are not packet capture. The implementation uses HA's `async_add_external_statistics` API, cumulative sums and hourly UTC timestamps.
+The 40 tests cover corrections, repeated entry, deletion, independent monthly totals, malformed input, sparse long history, incomplete hours, timezone windows, stored-row integrity, translations and import boundaries. Manager regressions execute the real manager classes against isolated Store and SQLite Recorder doubles: old hourly tails, backdated baselines, version-2 projection migration, ten concurrent corrections, restart recovery, failed Store writes and failed Recorder operations. These tests are not live Home Assistant acceptance, a comprehensive stress test or hassfest certification. Source-level no-network tests are not packet capture. The implementation uses HA's `async_add_external_statistics` API, cumulative sums and hourly UTC timestamps.

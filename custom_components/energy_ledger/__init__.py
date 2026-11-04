@@ -75,12 +75,31 @@ class LedgerManager:
         async with self.lock:
             if self.projection_ready:
                 return
-            await self.clear_statistics()
-            self.projected.clear()
-            await self.publish()
-            await get_instance(self.hass).async_block_till_done()
-            await self.store.async_save(self.storage_data())
-            self.projection_ready = True
+            await self._rebuild_projection()
+
+    async def _rebuild_projection(self):
+        """Replace owned history while holding the lock; retain a dirty Store on failure.
+
+        Recorder upserts only the timestamps supplied to it. Old hourly tails and
+        old baseline points must be cleared when bills change, otherwise those
+        points retain obsolete cumulative totals between the new sparse points.
+        """
+        await self.clear_statistics()
+        self.projected.clear()
+        await self.publish()
+        await get_instance(self.hass).async_block_till_done()
+        await self.store.async_save(self.storage_data())
+        self.projection_ready = True
+
+    async def refresh(self, _now):
+        """Extend completed hours, or retry an interrupted authoritative rebuild."""
+        if not self.hass.is_running:
+            return
+        async with self.lock:
+            if self.projection_ready:
+                await self.publish()
+            else:
+                await self._rebuild_projection()
 
     async def publish(self):
         """Upsert all owned series; do not touch other integrations' data."""
@@ -92,7 +111,7 @@ class LedgerManager:
             usage, costs = await self.hass.async_add_executor_job(
                 statistics, self.records, kind, self.tz, now)
             # Unchanged monthly data needs only a new tail, not thousands of
-            # repeated database updates every hour. A correction rebuilds all.
+            # repeated database updates every hour. Mutations clear history first.
             if previous and previous[0] == signature:
                 usage = [row for row in usage if row["start"] > previous[1]]
                 costs = [row for row in costs if row["start"] > previous[1]]
@@ -131,15 +150,19 @@ class LedgerManager:
             await self._commit(records)
 
     async def _commit(self, records):
-        # Durable ledger first. A restart retries projection if Recorder fails.
-        stored = {"records": records}
-        if self.projection_ready:
-            stored["projection_version"] = PROJECTION_VERSION
-        await self.store.async_save(stored)
+        if records == self.records:
+            return
+        # Persist the authoritative bills and a dirty projection before clearing
+        # Recorder. A crash or failed rebuild is retried on startup/hourly refresh.
+        await self.store.async_save({"records": records})
         self.records = deepcopy(records)
-        if self.projection_ready:
-            await self.publish()
-        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        self.projection_ready = False
+        try:
+            if self.hass.is_running:
+                await self._rebuild_projection()
+        finally:
+            # Summary states follow the durable ledger even if Recorder fails.
+            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
 
 async def async_setup_entry(hass, entry):
@@ -149,13 +172,7 @@ async def async_setup_entry(hass, entry):
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if migration_needed:
         entry.async_on_unload(async_at_started(hass, manager.migrate_projection))
-    async def refresh(_now):
-        # Recorder accepts completed hours. Retry records entered during the
-        # first hour of a month, and extend the latest sparse cumulative tail.
-        async with manager.lock:
-            if manager.projection_ready:
-                await manager.publish()
-    entry.async_on_unload(async_track_time_change(hass, refresh, minute=5, second=0))
+    entry.async_on_unload(async_track_time_change(hass, manager.refresh, minute=5, second=0))
     return True
 
 

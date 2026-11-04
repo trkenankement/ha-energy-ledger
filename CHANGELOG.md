@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- Fix incorrect historical monthly consumption and cost after corrections, deletion and backdated imports by clearing and rebuilding the six owned Recorder series; obsolete hourly tails and former baseline points no longer survive an edit.
+- Persist bills with a pending-projection marker before the rebuild. Interrupted work is retried after startup or by hourly refresh; unchanged bills avoid unnecessary rebuilding.
+- Upgrade Recorder projection to version 3 after HA starts to repair history from earlier releases. Keep the Store schema, storage key and all bill records unchanged.
+- Add 13 manager regressions with isolated Store/SQLite Recorder doubles for monthly totals, unrelated-series preservation, migration, concurrency and failure recovery. All 40 repository tests pass locally; live Home Assistant acceptance is pending.
+
 ## 0.4.0
 
 - Add an explicit Home Assistant Store `1.1 -> 1.2` migration that validates the complete legacy payload before saving and preserves every bill and deletion marker.

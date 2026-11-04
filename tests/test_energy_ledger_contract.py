@@ -107,7 +107,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn("PROJECTION_VERSION", source)
         self.assertNotIn("recorder/clear_statistics", source)
         constants = (COMPONENT / "const.py").read_text(encoding="utf-8")
-        self.assertRegex(constants, r"PROJECTION_VERSION\s*=\s*2")
+        self.assertRegex(constants, r"PROJECTION_VERSION\s*=\s*3")
 
     def test_storage_and_ci_updates_are_versioned_and_immutable(self):
         init = (COMPONENT / "__init__.py").read_text(encoding="utf-8")

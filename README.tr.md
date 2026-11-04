@@ -4,7 +4,7 @@
 
 Elektrik, doğalgaz ve su faturalarının aylık tüketimini ve tutarını Home Assistant içinde kaydedin; ardından Enerji ekranında tüketim ve maliyet olarak görüntüleyin. Banka/bulut hesabı veya akıllı sayaç gerekmez.
 
-Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.0, tam yedek sonrasında canlı Home Assistant 2026.10.1 sistemine kuruldu ve kabul edildi. Güncelleme ve yeniden başlatma boyunca 36 faturanın, altı özet toplamın ve altı Recorder istatistiğinin tamamı korundu. HACS özel depo kurulumu daha önce 0.2.0 ile doğrulandı; canlı 0.4.0 yükseltmesi elle yapıldı ve 0.4.0 artık HACS özel depoları için yayımlandı.
+Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.1, fatura düzeltme, silme ve geçmiş aya aktarım sonrasında eski kalabilen istatistikleri düzeltir. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm canlı Home Assistant sistemine kurulup kabul edilmemiştir.
 
 ## 1. Neleri kaydeder?
 
@@ -48,6 +48,8 @@ Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yo
 
 Düzeltmek için aynı kaynağı ve ayı tekrar girin. Silmek için **Fatura sil** menüsünden kaydı seçip onaylayın. Yalnız Energy Ledger istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değiştirilmez. Eski istatistikleri sıfırlamak için yerelde sıfır değerli silme işareti tutulur. Bu işlem Recorder geçmişi veya yedeklerden güvenli veri imhası değildir.
 
+Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun altı istatistiği temizlenip tüm defterden yeniden oluşturulur. Böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Yarım kalan işlem depoda bekliyor olarak işaretlenir; açılıştan sonra veya sonraki saatlik kontrolde yeniden denenir. Aynı faturanın değişmeden tekrar girilmesi yeniden oluşturmayı tetiklemez.
+
 ### Birden fazla faturayı aktarma
 
 Yapılandır menüsünden **Toplu fatura aktar** seçip noktalı virgülle ayrılmış satırları yapıştırın. Başlık tam olarak `kind;month;unit;consumption;cost` olmalıdır. `electricity` için `kWh`, `gas`/`water` için `m3` (veya `m³`) kullanın. Tutarlar kurulumda seçilen para birimindedir. Ondalık virgül kabul edilir.
@@ -82,7 +84,7 @@ Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini otomatik temizlemez.
 
 - Tek hane, kaynak başına tek aylık kayıt desteklenir. Çoklu sayaç, tarife hesabı, döviz dönüşümü ve PDF okuma yoktur.
 - Para birimi/saat dilimi değişikliği geçmiş kayıtları yeniden değerlemez. Tam saat olmayan saat dilimleri reddedilir.
-- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır. 0.2.x yükseltmesinde yalnız altı Energy Ledger istatistiği temizlenip yeniden kurulur; fatura kayıtları ve diğer istatistikler korunur. Store `1.1` → `1.2` geçişi her kaydı doğrular ve taşınan veriyi atomik yazar. Yükseltmeden önce yedek alın; sonra kayıt sayısını ve aylık/yıllık toplamları yeniden kontrol edin.
+- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır. 0.4.1, projeksiyonu sürüm 3'e taşır; 0.3.x/0.4.0 geçmişi dahil yalnız altı Energy Ledger istatistiğini HA açıldıktan sonra yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur. Store şeması `1.2` olarak kalır; `1.1` geçişi desteklenir. Yükseltmeden önce yedek alın; sonra kayıt sayısını ve aylık/yıllık toplamları yeniden kontrol edin.
 - Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için kalıcı yerel defterin ayrı 10.000 kayıt güvenlik sınırı vardır.
 - Boş kayıt defterindeki sıfır toplam, evin hiç tüketmediğini göstermez.
 - İstatistik görünmüyorsa kaydın onaylandığını ve Recorder'ın çalıştığını kontrol edin; HA günlüklerinde `energy_ledger` arayın. Sorun ararken diğer çalışan Enerji kaynaklarını değiştirmeyin.
@@ -95,4 +97,4 @@ Depo kökünde sentetik birim ve kontrat testleri:
 python -m unittest discover -s tests -v
 ```
 
-Testler düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviri yapısı ve import sınırlarını kapsar. İzole gerçek HA'da 10 eşzamanlı düzeltme ve ikinci süreçte kalıcılık geçti. 0.2.x–0.3.0 Recorder istatistik geçişi ile 0.3.x–0.4.0 Store geçişi ayrıca test edilir. 0.4.0 canlı kabulünde yeniden başlatma sonrasında 36 faturanın, altı özet toplamın ve altı sağlıklı Recorder istatistiğinin korunduğu, filtreli Core günlüğünün temiz olduğu doğrulandı. HACS kurulumu daha önce 0.2.0 ile kontrol edildi. Bu kontroller kapsamlı stres testi veya hassfest sertifikasyonu değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir. Uygulama HA'nın `async_add_external_statistics` API'sini, kümülatif toplamları ve saat başı UTC zamanlarını kullanır.
+40 test; düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviri ve import sınırlarını kapsar. Yönetici testleri gerçek sınıfları izole Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon sürüm 2 geçişi, 10 eşzamanlı düzeltme, yeniden başlatma kurtarması, Store yazma ve Recorder hataları doğrulanır. Bunlar canlı Home Assistant kabulü, kapsamlı stres testi veya hassfest sertifikasyonu değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir. Uygulama HA'nın `async_add_external_statistics` API'sini, kümülatif toplamları ve saat başı UTC zamanlarını kullanır.

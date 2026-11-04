@@ -1,0 +1,293 @@
+"""Execute the real manager against isolated Store/SQLite Recorder doubles.
+
+Recorder imports upsert only supplied timestamps, matching HA 2026.10's public
+API. These regressions exercise persistence and orchestration without claiming
+live Home Assistant acceptance or importing optional HA runtime dependencies.
+"""
+import ast
+import asyncio
+from copy import deepcopy
+from datetime import datetime, timedelta
+import importlib.util
+from pathlib import Path
+import sqlite3
+from types import SimpleNamespace
+import unittest
+from zoneinfo import ZoneInfo
+
+COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/energy_ledger"
+TZ = ZoneInfo("Europe/Istanbul")
+
+
+def module(name):
+    spec = importlib.util.spec_from_file_location(name, COMPONENT / f"{name}.py")
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+ledger, const = module("ledger"), module("const")
+
+
+class StoreDouble:
+    def __init__(self, *_args, **_kwargs):
+        self.data = {}
+        self.fail_dirty_save = False
+        self.fail_clean_save = False
+
+    async def async_load(self):
+        return deepcopy(self.data)
+
+    async def async_save(self, data):
+        if "projection_version" not in data and self.fail_dirty_save:
+            self.fail_dirty_save = False
+            raise OSError("Store write failed")
+        if "projection_version" in data and self.fail_clean_save:
+            self.fail_clean_save = False
+            raise OSError("Projection marker write failed")
+        self.data = deepcopy(data)
+
+
+class RecorderDouble:
+    def __init__(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.execute("CREATE TABLE stats (id TEXT, start REAL, total REAL, PRIMARY KEY(id, start))")
+        self.pending = []
+        self.clears = []
+        self.fail_clear = False
+        self.fail_drain = False
+
+    def import_statistics(self, _hass, metadata, values):
+        self.pending.append((metadata["statistic_id"], deepcopy(values)))
+
+    def flush(self):
+        for name, values in self.pending:
+            self.db.executemany(
+                "INSERT INTO stats VALUES (?, ?, ?) "
+                "ON CONFLICT(id, start) DO UPDATE SET total=excluded.total",
+                [(name, row["start"].timestamp(), row["sum"]) for row in values],
+            )
+        self.pending.clear()
+
+    def async_clear_statistics(self, names, on_done):
+        if self.fail_clear:
+            self.fail_clear = False
+            raise RuntimeError("Recorder clear failed")
+        self.flush()  # Older queued imports run before the queued clear.
+        self.clears.append(set(names))
+        self.db.executemany("DELETE FROM stats WHERE id=?", [(name,) for name in names])
+        on_done()
+
+    async def async_block_till_done(self):
+        if self.fail_drain:
+            self.fail_drain = False
+            raise RuntimeError("Recorder drain failed")
+        self.flush()
+
+    def total_before(self, name, moment):
+        row = self.db.execute(
+            "SELECT total FROM stats WHERE id=? AND start<? ORDER BY start DESC LIMIT 1",
+            (name, moment.timestamp()),
+        ).fetchone()
+        return row[0] if row else 0
+
+    def monthly(self, metric, month):
+        start = datetime.fromisoformat(month + "-01").replace(tzinfo=TZ)
+        end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
+        name = f"energy_ledger:gas_{metric}"
+        return self.total_before(name, end) - self.total_before(name, start)
+
+
+class HassDouble:
+    def __init__(self):
+        self.loop = asyncio.get_running_loop()
+        self.recorder = RecorderDouble()
+        self.is_running = True
+        self.notifications = []
+        self.now = datetime(2026, 1, 31, 23, 30, tzinfo=TZ)
+
+    async def async_add_executor_job(self, function, *args):
+        return function(*args)
+
+
+def manager_class(hass):
+    # Compile the actual classes rather than copying manager behavior into tests.
+    source = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
+    classes = ast.Module(body=[node for node in source.body if isinstance(node, ast.ClassDef)], type_ignores=[])
+    namespace = {
+        "asyncio": asyncio, "deepcopy": deepcopy, "ZoneInfo": ZoneInfo,
+        "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
+        "get_instance": lambda _hass: hass.recorder,
+        "async_add_external_statistics": hass.recorder.import_statistics,
+        "StatisticMeanType": SimpleNamespace(NONE=0),
+        "async_dispatcher_send": lambda _hass, signal: hass.notifications.append(signal),
+    }
+    namespace.update({name: value for name, value in vars(ledger).items() if not name.startswith("_")})
+    namespace.update({name: value for name, value in vars(const).items() if name.isupper()})
+    exec(compile(classes, str(COMPONENT / "__init__.py"), "exec"), namespace)
+    return namespace["LedgerManager"]
+
+
+class ProjectionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.hass = HassDouble()
+        self.manager_type = manager_class(self.hass)
+        self.entry = SimpleNamespace(entry_id="synthetic", data={"timezone": "Europe/Istanbul", "currency": "TRY"})
+        self.manager = self.manager_type(self.hass, self.entry)
+        await self.manager.load()
+        await self.manager.migrate_projection(self.hass)
+
+    async def asyncTearDown(self):
+        self.hass.recorder.db.close()
+
+    async def save(self, month, usage, cost=None):
+        await self.manager.save_record({"kind": "gas", "month": month,
+                                        "consumption": str(usage), "cost": str(cost if cost is not None else usage * 10)})
+
+    async def seed_two_months_with_old_hourly_tails(self):
+        await self.save("2026-01", 100)
+        self.hass.now = datetime(2026, 2, 15, 12, tzinfo=TZ)
+        await self.manager.refresh(None)
+        self.hass.recorder.flush()
+        await self.save("2026-02", 100)
+        self.hass.now += timedelta(hours=2)
+        await self.manager.refresh(None)
+        self.hass.recorder.flush()
+        self.hass.now += timedelta(days=1)
+
+    def assert_months(self, january, february):
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), january)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), february)
+        self.assertEqual(self.hass.recorder.monthly("cost", "2026-01"), january * 10)
+        self.assertEqual(self.hass.recorder.monthly("cost", "2026-02"), february * 10)
+
+    async def test_correction_replaces_old_tails_and_preserves_other_integrations(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.hass.recorder.db.execute("INSERT INTO stats VALUES ('other:usage', 0, 987)")
+        await self.save("2026-01", 200)
+        self.assert_months(200, 100)
+        self.assertEqual(self.hass.recorder.db.execute("SELECT total FROM stats WHERE id='other:usage'").fetchone()[0], 987)
+        expected = {f"energy_ledger:{kind}_{metric}" for kind in ledger.KINDS for metric in ("consumption", "cost")}
+        self.assertTrue(all(names == expected for names in self.hass.recorder.clears))
+
+    async def test_delete_rebuilds_consumption_and_cost(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        await self.manager.delete_record("gas", "2026-01")
+        self.assert_months(0, 100)
+        self.assertTrue(self.manager.records[0]["deleted"])
+
+    async def test_backdated_import_clears_the_former_baseline(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        await self.manager.save_records([dict(kind="gas", month="2025-12", consumption="50", cost="500")])
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2025-12"), 50)
+        self.assert_months(100, 100)
+
+    async def test_same_bill_is_a_noop_and_hourly_refresh_is_incremental(self):
+        await self.save("2026-01", 100)
+        count = len(self.hass.recorder.clears)
+        await self.save("2026-01", 100)
+        self.hass.now += timedelta(hours=1)
+        await self.manager.refresh(None)
+        self.hass.recorder.flush()
+        self.assertEqual(len(self.hass.recorder.clears), count)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 100)
+
+    async def test_clear_failure_persists_dirty_ledger_and_hourly_refresh_recovers(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.hass.recorder.fail_clear = True
+        with self.assertRaisesRegex(RuntimeError, "clear failed"):
+            await self.save("2026-01", 200)
+        self.assertNotIn("projection_version", self.manager.store.data)
+        self.assertFalse(self.manager.projection_ready)
+        self.assertEqual(self.manager.store.data["records"][0]["consumption"], "200")
+        self.assertTrue(self.hass.notifications)
+        await self.manager.refresh(None)
+        self.assert_months(200, 100)
+        self.assertTrue(self.manager.projection_ready)
+        self.assertEqual(self.manager.store.data["projection_version"], const.PROJECTION_VERSION)
+
+    async def test_restart_recovers_a_dirty_projection_after_startup(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.hass.recorder.fail_clear = True
+        with self.assertRaises(RuntimeError):
+            await self.save("2026-01", 200)
+        restarted = self.manager_type(self.hass, self.entry)
+        restarted.store.data = deepcopy(self.manager.store.data)
+        before = len(self.hass.recorder.clears)
+        self.assertTrue(await restarted.load())
+        self.assertEqual(len(self.hass.recorder.clears), before)
+        await restarted.migrate_projection(self.hass)
+        self.assert_months(200, 100)
+
+    async def test_projection_v2_is_rebuilt_without_changing_bill_rows(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.manager.store.data["projection_version"] = 2
+        original = deepcopy(self.manager.store.data["records"])
+        restarted = self.manager_type(self.hass, self.entry)
+        restarted.store.data = deepcopy(self.manager.store.data)
+        before = len(self.hass.recorder.clears)
+        self.assertTrue(await restarted.load())
+        self.assertEqual(len(self.hass.recorder.clears), before)
+        await restarted.migrate_projection(self.hass)
+        self.assertEqual(restarted.store.data["records"], original)
+        self.assertEqual(restarted.store.data["projection_version"], 3)
+
+    async def test_recorder_drain_failure_is_retried(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.hass.recorder.fail_drain = True
+        with self.assertRaisesRegex(RuntimeError, "drain failed"):
+            await self.save("2026-01", 200)
+        self.assertNotIn("projection_version", self.manager.store.data)
+        await self.manager.refresh(None)
+        self.assert_months(200, 100)
+
+    async def test_final_marker_write_failure_is_retried(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        self.manager.store.fail_clean_save = True
+        with self.assertRaisesRegex(OSError, "marker write failed"):
+            await self.save("2026-01", 200)
+        self.assertNotIn("projection_version", self.manager.store.data)
+        self.assertFalse(self.manager.projection_ready)
+        await self.manager.refresh(None)
+        self.assert_months(200, 100)
+
+    async def test_failed_bill_save_does_not_clear_history_or_change_memory(self):
+        await self.seed_two_months_with_old_hourly_tails()
+        snapshot = deepcopy(self.manager.records)
+        clears = len(self.hass.recorder.clears)
+        self.manager.store.fail_dirty_save = True
+        with self.assertRaisesRegex(OSError, "Store write failed"):
+            await self.save("2026-01", 200)
+        self.assertEqual(self.manager.records, snapshot)
+        self.assertEqual(len(self.hass.recorder.clears), clears)
+        self.assert_months(100, 100)
+
+    async def test_startup_edit_defers_recorder_rebuild(self):
+        self.hass.is_running = False
+        clears = len(self.hass.recorder.clears)
+        await self.save("2026-01", 100)
+        await self.manager.refresh(None)
+        self.assertEqual(len(self.hass.recorder.clears), clears)
+        self.assertNotIn("projection_version", self.manager.store.data)
+        self.hass.is_running = True
+        await self.manager.migrate_projection(self.hass)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 100)
+
+    async def test_concurrent_corrections_replace_instead_of_accumulating(self):
+        await asyncio.gather(*(self.save("2026-01", value) for value in range(10, 20)))
+        self.assertEqual(len(self.manager.records), 1)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 19)
+        self.assertEqual(self.manager.store.data["records"], self.manager.records)
+
+    async def test_incomplete_month_hour_is_published_on_later_refresh(self):
+        self.hass.now = datetime(2026, 2, 1, 0, 30, tzinfo=TZ)
+        await self.save("2026-02", 100)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), 0)
+        self.hass.now += timedelta(hours=1)
+        await self.manager.refresh(None)
+        self.hass.recorder.flush()
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
