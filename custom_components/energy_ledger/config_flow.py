@@ -5,7 +5,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN
-from .ledger import KINDS, parse_import, validate_record, validate_timezone
+from .ledger import KINDS, parse_import, record_versions, validate_record, validate_timezone
 
 
 class EnergyLedgerFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -65,21 +65,26 @@ class BillOptions(config_entries.OptionsFlow):
         }))
 
     async def async_step_import_confirm(self, user_input=None):
+        errors = {}
         if user_input is not None:
             try:
-                await self.manager.save_records(self.pending_batch)
+                await self.manager.save_records(self.pending_batch, reviewed=self.batch_reviewed)
             except ValueError as err:
-                return self.async_show_form(step_id="import_confirm", data_schema=vol.Schema({}),
-                    errors={"base": str(err)}, description_placeholders=self.batch_preview())
-            return self.async_create_entry(title="", data={})
+                errors["base"] = str(err)
+            else:
+                return self.async_create_entry(title="", data={})
+        keys = [(row["kind"], row["month"]) for row in self.pending_batch]
+        self.batch_reviewed = record_versions(self.manager.records, keys)
         return self.async_show_form(step_id="import_confirm", data_schema=vol.Schema({}),
-            description_placeholders=self.batch_preview())
+            errors=errors, description_placeholders=self.batch_preview())
 
     def batch_preview(self):
-        existing = {(r["kind"], r["month"]) for r in self.manager.records if not r["deleted"]}
-        replaced = sum((r["kind"], r["month"]) in existing for r in self.pending_batch)
-        return {"count": str(len(self.pending_batch)), "replaced": str(replaced),
-                "summary": "\n\n".join(self.summary(r) for r in self.pending_batch)}
+        existing = {(r["kind"], r["month"]): r for r in self.manager.records if not r["deleted"]}
+        previous = [existing.get((r["kind"], r["month"])) for r in self.pending_batch]
+        summaries = [f"{self.summary(old)} → {self.summary(new)}" if old else self.summary(new)
+                     for old, new in zip(previous, self.pending_batch, strict=True)]
+        return {"count": str(len(summaries)), "replaced": str(sum(row is not None for row in previous)),
+                "summary": "\n\n".join(summaries)}
 
     async def async_step_record(self, user_input=None):
         errors = {}
@@ -101,18 +106,20 @@ class BillOptions(config_entries.OptionsFlow):
         }))
 
     async def async_step_confirm(self, user_input=None):
+        errors = {}
         if user_input is not None:
             try:
-                await self.manager.save_record(self.pending)
+                await self.manager.save_record(self.pending, reviewed=self.single_reviewed)
             except ValueError as err:
-                return self.async_show_form(step_id="confirm", data_schema=vol.Schema({}),
-                    errors={"base": str(err)}, description_placeholders={
-                        "summary": self.summary(self.pending), "previous": "—"})
-            return self.async_create_entry(title="", data={})
+                errors["base"] = str(err)
+            else:
+                return self.async_create_entry(title="", data={})
         row = self.pending
-        previous = next((r for r in self.manager.records if r["kind"] == row["kind"]
-                         and r["month"] == row["month"] and not r["deleted"]), None)
-        return self.async_show_form(step_id="confirm", data_schema=vol.Schema({}),
+        key = (row["kind"], row["month"])
+        self.single_reviewed = record_versions(self.manager.records, [key])
+        previous = next((r for r in self.manager.records
+                         if (r["kind"], r["month"]) == key and not r["deleted"]), None)
+        return self.async_show_form(step_id="confirm", data_schema=vol.Schema({}), errors=errors,
             description_placeholders={
                 "summary": self.summary(row),
                 "previous": self.summary(previous) if previous else "—",
@@ -128,21 +135,25 @@ class BillOptions(config_entries.OptionsFlow):
             if self.delete_key not in choices:
                 return self.async_show_form(step_id="delete", errors={"base": "record_not_found"},
                     data_schema=vol.Schema({vol.Required("record"): vol.In(choices)}))
-            self.delete_label = choices[self.delete_key]
             return await self.async_step_delete_confirm()
         return self.async_show_form(step_id="delete", data_schema=vol.Schema({
             vol.Required("record"): vol.In(choices),
         }))
 
     async def async_step_delete_confirm(self, user_input=None):
+        errors = {}
+        key = tuple(self.delete_key.split(":"))
         if user_input is not None:
-            kind, month = self.delete_key.split(":")
             try:
-                await self.manager.delete_record(kind, month)
+                await self.manager.delete_record(*key, reviewed=self.delete_reviewed)
             except ValueError as err:
-                return self.async_show_form(step_id="delete_confirm", data_schema=vol.Schema({}),
-                    errors={"base": str(err)},
-                    description_placeholders={"summary": self.delete_label})
-            return self.async_create_entry(title="", data={})
+                errors["base"] = str(err)
+            else:
+                return self.async_create_entry(title="", data={})
+        row = next((r for r in self.manager.records
+                    if (r["kind"], r["month"]) == key and not r["deleted"]), None)
+        if row is None:
+            return self.async_abort(reason="record_not_found")
+        self.delete_reviewed = record_versions(self.manager.records, [key])
         return self.async_show_form(step_id="delete_confirm", data_schema=vol.Schema({}),
-                                    description_placeholders={"summary": self.delete_label})
+                                    errors=errors, description_placeholders={"summary": self.summary(row)})

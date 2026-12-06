@@ -55,7 +55,7 @@ class BillingTests(unittest.TestCase):
         for value in ["NaN", "Infinity", "-1", "1.234,56", "oops", "1e-999999", "9" * 1000]:
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.record(cost=value)
-        for month in ["2026-13", "2026-11", "2010-01", "January"]:
+        for month in ["2026-13", "2026-11", "2010-01", "January", "0000-01", "٢٠٢٦-01"]:
             with self.subTest(month=month), self.assertRaises(ValueError):
                 self.record(month)
         self.assertEqual(self.record(cost="0")["cost"], "0")
@@ -94,6 +94,9 @@ class BillingTests(unittest.TestCase):
     def test_amount_bounds_and_adversarial_text(self):
         self.assertEqual(ledger.amount("1000000000"), ledger.Decimal("1000000000"))
         self.assertEqual(ledger.amount("0.000001"), ledger.Decimal("0.000001"))
+        for non_amount in (None, True, {}, [], 10 ** 500, " " * 65):
+            with self.assertRaisesRegex(ValueError, "invalid_amount"):
+                ledger.amount(non_amount)
         for value in ["1000000000.000001", "0.0000001", "1; DROP TABLE bills",
                       "../../secrets", "<script>alert(1)</script>", "1e9", "+1",
                       "1_000", "1 000", "9" * 33]:
@@ -171,7 +174,7 @@ class BillingTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 ledger.validate_stored_records(invalid)
 
-    def test_storage_1_1_migration_preserves_all_records(self):
+    def test_storage_1_1_and_1_2_migrations_preserve_all_records(self):
         legacy = {
             "records": [
                 self.record("2026-01", "12", "240"),
@@ -182,8 +185,11 @@ class BillingTests(unittest.TestCase):
         }
         snapshot = {"records": [dict(row) for row in legacy["records"]],
                     "projection_version": 2}
-        migrated = ledger.migrate_storage_data(1, 1, legacy)
-        self.assertEqual(migrated, snapshot)
+        for old_minor in (1, 2):
+            with self.subTest(old_minor=old_minor):
+                self.assertEqual(ledger.migrate_storage_data(1, old_minor, legacy), snapshot)
+                with self.assertRaisesRegex(ValueError, "invalid_storage"):
+                    ledger.migrate_storage_data(1, old_minor, {"projection_version": 2})
         self.assertEqual(legacy, snapshot)
         with self.assertRaisesRegex(ValueError, "unsupported_storage_version"):
             ledger.migrate_storage_data(2, 0, legacy)

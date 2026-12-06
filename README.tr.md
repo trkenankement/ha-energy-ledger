@@ -4,7 +4,7 @@
 
 Elektrik, doğalgaz ve su faturalarının aylık tüketimini ve tutarını Home Assistant içinde kaydedin; ardından Enerji ekranında tüketim ve maliyet olarak görüntüleyin. Banka/bulut hesabı veya akıllı sayaç gerekmez.
 
-Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.1, fatura düzeltme, silme ve geçmiş aya aktarım sonrasında eski kalabilen istatistikleri düzeltir. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm canlı Home Assistant sistemine kurulup kabul edilmemiştir.
+Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.2, önceki fatura değerlerinin güncelliğini onay sırasında denetler ve fatura dosyasını daha kısıtlı izinlerle saklar. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm canlı Home Assistant sistemine kurulup kabul edilmemiştir.
 
 ## 1. Neleri kaydeder?
 
@@ -24,7 +24,7 @@ HA 2026.10 veya üzeri, etkin Recorder ve tam saat UTC ofsetli saat dilimi gerek
 
 Önce tam HA yedeği alın.
 
-Güncellemede kararlı `energy_ledger.<config-entry-id>` saklama anahtarı korunur. 0.4.0 mevcut defterin tamamını doğrular, Store `1.1` verisini `1.2` biçimine taşır ve ancak bundan sonra atomik olarak yazar. Faturaların yeniden girilmesi gerekmez. Güncelleme için entegrasyonu kaldırıp tekrar eklemeyin: bileşen dosyalarını değiştirin, HA'yı yeniden başlatın, kayıt sayısı ile aylık/yıllık toplamları doğrulayın. Geri dönüş için güncelleme öncesi yedeği saklayın; eski entegrasyon gelecekteki bir saklama şemasını anlayamayabilir.
+Güncellemede kararlı `energy_ledger.<config-entry-id>` saklama anahtarı korunur. 0.4.2 mevcut defterin tamamını doğrular, Store `1.1` veya `1.2` verisini `1.3` biçimine taşır ve kısıtlı dosya izinleriyle atomik olarak yeniden yazar. Faturaların yeniden girilmesi gerekmez. Güncelleme için entegrasyonu kaldırıp tekrar eklemeyin: bileşen dosyalarını değiştirin, HA'yı yeniden başlatın, kayıt sayısı ile aylık/yıllık toplamları doğrulayın. Geri dönüş için güncelleme öncesi yedeği saklayın; eski entegrasyon gelecekteki bir saklama şemasını anlayamayabilir.
 
 ### Manuel kurulum
 
@@ -76,7 +76,7 @@ Elektrik faturası evin şebeke toplamıdır; akıllı prizler cihaz alt kırıl
 
 Entegrasyonda bulut istemcisi, telemetri veya dış ağ bağlantısı kodu yoktur. Kayıtlar HA'nın `.storage` dosyasında, Recorder istatistiklerinde ve yedeklerinde tutulur. Özet sensörler toplamları, fatura sayısını ve son muhasebe ayını gösterir; tam fatura satırlarını artık yayımlamaz. Kurulum/güncelleme araçları ve diğer HA entegrasyonları internete çıkabilir; bu uygulama güvenlik duvarı değildir. Canlı paket yakalama yapılmış olduğu iddia edilmez.
 
-Yerel saklama, yalnız yöneticinin görebildiği veya bu bileşen tarafından şifrelenen saklama anlamına gelmez. Özet durumlarını okuyabilen HA kullanıcıları/istemcileri toplamları, kayıt sayılarını ve son ayları görebilir. 0.2.x ile oluşmuş Recorder geçmişi ve eski yedekler tam fatura özelliklerini hâlâ içerebilir. Yapılandırma formları HA'nın yönetici yetkilerine dayanır. HA erişimini, dosyaları ve yedekleri koruyun; gerçek faturaları, `.storage`, parolaları veya yedek arşivlerini GitHub'a koymayın.
+Yerel saklama, yalnız yöneticinin görebildiği veya bu bileşen tarafından şifrelenen saklama anlamına gelmez. Özet durumlarını okuyabilen HA kullanıcıları/istemcileri toplamları, kayıt sayılarını ve son ayları görebilir. 0.2.x ile oluşmuş Recorder geçmişi ve eski yedekler tam fatura özelliklerini hâlâ içerebilir. Yapılandırma formları HA'nın yönetici yetkilerine dayanır. HA erişimini, dosyaları ve yedekleri koruyun; gerçek faturaları, `.storage`, parolaları veya yedek arşivlerini GitHub'a koymayın. Fatura dosyası HA’nın özel dosya modu ile yazılır; Recorder, önceki yedekler ve HA’daki okuma yetkileri değişmez.
 
 Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini otomatik temizlemez.
 
@@ -84,7 +84,7 @@ Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini otomatik temizlemez.
 
 - Tek hane, kaynak başına tek aylık kayıt desteklenir. Çoklu sayaç, tarife hesabı, döviz dönüşümü ve PDF okuma yoktur.
 - Para birimi/saat dilimi değişikliği geçmiş kayıtları yeniden değerlemez. Tam saat olmayan saat dilimleri reddedilir.
-- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır. 0.4.1, projeksiyonu sürüm 3'e taşır; 0.3.x/0.4.0 geçmişi dahil yalnız altı Energy Ledger istatistiğini HA açıldıktan sonra yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur. Store şeması `1.2` olarak kalır; `1.1` geçişi desteklenir. Yükseltmeden önce yedek alın; sonra kayıt sayısını ve aylık/yıllık toplamları yeniden kontrol edin.
+- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır. 0.4.1, projeksiyonu sürüm 3'e taşır; 0.3.x/0.4.0 geçmişi dahil yalnız altı Energy Ledger istatistiğini HA açıldıktan sonra yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur. 0.4.2, Store `1.1` ve `1.2` şemalarını `1.3`’e taşır. Yükseltmeden önce yedek alın; sonra kayıt sayısını ve aylık/yıllık toplamları yeniden kontrol edin.
 - Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için kalıcı yerel defterin ayrı 10.000 kayıt güvenlik sınırı vardır.
 - Boş kayıt defterindeki sıfır toplam, evin hiç tüketmediğini göstermez.
 - İstatistik görünmüyorsa kaydın onaylandığını ve Recorder'ın çalıştığını kontrol edin; HA günlüklerinde `energy_ledger` arayın. Sorun ararken diğer çalışan Enerji kaynaklarını değiştirmeyin.
@@ -97,4 +97,4 @@ Depo kökünde sentetik birim ve kontrat testleri:
 python -m unittest discover -s tests -v
 ```
 
-40 test; düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviri ve import sınırlarını kapsar. Yönetici testleri gerçek sınıfları izole Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon sürüm 2 geçişi, 10 eşzamanlı düzeltme, yeniden başlatma kurtarması, Store yazma ve Recorder hataları doğrulanır. Bunlar canlı Home Assistant kabulü, kapsamlı stres testi veya hassfest sertifikasyonu değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir. Uygulama HA'nın `async_add_external_statistics` API'sini, kümülatif toplamları ve saat başı UTC zamanlarını kullanır.
+43 test; düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviri ve import sınırlarını kapsar. Yönetici testleri gerçek sınıfları izole Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon sürüm 2 geçişi, 10 eşzamanlı düzeltme, yeniden başlatma kurtarması, Store yazma ve Recorder hataları doğrulanır. Bunlar canlı Home Assistant kabulü, kapsamlı stres testi veya hassfest sertifikasyonu değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir. Uygulama HA'nın `async_add_external_statistics` API'sini, kümülatif toplamları ve saat başı UTC zamanlarını kullanır.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2
+
+- Use Home Assistant private, atomic ledger file writes. Migrate Store 1.1/1.2 to 1.3 while preserving bill rows, deletion markers and the Recorder projection marker. This does not encrypt the ledger or restrict Home Assistant readers of its summary entities or projected history.
+- Abort stale correction, batch-import and deletion confirmations if any bill under review changed. Review current values before a second confirmation. Unrelated bills do not invalidate the review.
+- Reject malformed persisted payloads instead of treating them as an empty ledger, and bound decimal and period normalization.
+- Keep CI actions pinned and disable persisted checkout credentials for tests.
+- All 43 repository tests pass in isolated fixtures; live Home Assistant deployment is not verified.
+
 ## 0.4.1
 
 - Fix incorrect historical monthly consumption and cost after corrections, deletion and backdated imports by clearing and rebuilding the six owned Recorder series; obsolete hourly tails and former baseline points no longer survive an edit.

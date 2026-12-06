@@ -69,7 +69,7 @@
       },
       "import_confirm": {
         "title": "Confirm bill import",
-        "description": "Import {count} records, replacing {replaced} existing bills. All rows are validated before saving; the same resource/month is not counted twice. Missing months are retained. Monthly totals are allocated to the month's first hour, not measured daily usage.\n\n{summary}"
+        "description": "Import {count} records, replacing {replaced} existing bills. All rows are validated before saving; the same resource/month is not counted twice. Replacements show previous → new values. Missing months are retained. Monthly totals are allocated to the month's first hour, not measured daily usage.\n\n{summary}"
       }
     },
     "error": {
@@ -80,10 +80,12 @@
       "invalid_unit": "Unit mismatch: electricity must use kWh; gas and water must use m3/m³.",
       "duplicate_record": "The same resource and month appears more than once; keep a single row.",
       "ledger_full": "The local ledger safety limit has been reached; no record was saved.",
-      "record_not_found": "That bill no longer exists. Reopen the form and choose a current record."
+      "record_not_found": "That bill no longer exists. Reopen the form and choose a current record.",
+      "record_changed": "Bills changed while you were reviewing them. Review the current values before confirming again."
     },
     "abort": {
-      "no_records": "There are no bills to delete."
+      "no_records": "There are no bills to delete.",
+      "record_not_found": "That bill no longer exists. Reopen the form and choose a current record."
     }
   }
 }

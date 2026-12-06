@@ -30,8 +30,9 @@ ledger, const = module("ledger"), module("const")
 
 
 class StoreDouble:
-    def __init__(self, *_args, **_kwargs):
-        self.data = {}
+    def __init__(self, *_args, **kwargs):
+        self.private = kwargs.get("private", False)
+        self.data = None
         self.fail_dirty_save = False
         self.fail_clean_save = False
 
@@ -160,6 +161,37 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), february)
         self.assertEqual(self.hass.recorder.monthly("cost", "2026-01"), january * 10)
         self.assertEqual(self.hass.recorder.monthly("cost", "2026-02"), february * 10)
+
+    async def test_storage_is_private_and_partial_payload_is_not_treated_as_empty(self):
+        self.assertTrue(self.manager.store.private)
+        self.manager.store.data = {"projection_version": const.PROJECTION_VERSION}
+        with self.assertRaisesRegex(ValueError, "invalid_storage"):
+            await self.manager.load()
+
+    async def test_stale_admin_review_does_not_overwrite_newer_bill_for_any_operation(self):
+        await self.save("2026-01", 100)
+        reviewed = ledger.record_versions(self.manager.records, [("gas", "2026-01")])
+        await self.save("2026-01", 200)
+        current = deepcopy(self.manager.store.data)
+        clears = len(self.hass.recorder.clears)
+        proposal = {"kind": "gas", "month": "2026-01", "consumption": "300", "cost": "3000"}
+        for operation, args in ((self.manager.save_record, (proposal,)),
+                                (self.manager.save_records, ([proposal],)),
+                                (self.manager.delete_record, ("gas", "2026-01"))):
+            with self.assertRaisesRegex(ValueError, "record_changed"):
+                await operation(*args, reviewed=reviewed)
+        self.assertEqual(self.manager.store.data, current)
+        self.assertEqual(len(self.hass.recorder.clears), clears)
+        updated_review = ledger.record_versions(self.manager.records, [("gas", "2026-01")])
+        await self.manager.save_record(proposal, reviewed=updated_review)
+        self.assertEqual(self.manager.records[0]["consumption"], "300")
+
+    async def test_unrelated_bill_does_not_invalidate_review(self):
+        await self.save("2026-01", 100)
+        reviewed = ledger.record_versions(self.manager.records, [("gas", "2026-01")])
+        await self.save("2025-12", 50)
+        await self.manager.delete_record("gas", "2026-01", reviewed=reviewed)
+        self.assertEqual([record["deleted"] for record in self.manager.records], [False, True])
 
     async def test_correction_replaces_old_tails_and_preserves_other_integrations(self):
         await self.seed_two_months_with_old_hourly_tails()

@@ -60,8 +60,16 @@ def merge_records(existing, incoming, now, tz):
 
 def amount(value):
     """Accept decimal input, but never interpret ambiguous thousands separators."""
+    if isinstance(value, str):
+        if len(value) > 64:
+            raise ValueError("invalid_amount")
+    elif type(value) is int:
+        if not 0 <= value <= 1_000_000_000:
+            raise ValueError("invalid_amount")
+    elif type(value) not in (float, Decimal):
+        raise ValueError("invalid_amount")
     raw = str(value).strip()
-    if len(raw) > 32 or not re.fullmatch(r"\d+(?:[.,]\d{1,6})?", raw):
+    if len(raw) > 32 or not re.fullmatch(r"[0-9]+(?:[.,][0-9]{1,6})?", raw):
         raise ValueError("invalid_amount")
     try:
         result = Decimal(raw.replace(",", "."))
@@ -79,7 +87,7 @@ def _record(data):
     kind, month = data.get("kind"), data.get("month")
     if (not isinstance(kind, str) or kind not in KINDS or
             not isinstance(month, str) or
-            not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month)):
+            not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) or month[:4] == "0000"):
         raise ValueError("invalid_period")
     return {"kind": kind, "month": month,
             "consumption": str(amount(data.get("consumption"))),
@@ -140,15 +148,36 @@ def migrate_storage_data(old_major_version, old_minor_version, data):
     The Store wrapper owns the version envelope. Keep migrations explicit so a
     future release cannot silently reinterpret or discard persisted records.
     """
-    if (old_major_version, old_minor_version) != (1, 1):
+    if (old_major_version, old_minor_version) not in ((1, 1), (1, 2)):
         raise ValueError("unsupported_storage_version")
-    if not isinstance(data, dict):
+    return validate_storage_data(data)
+
+
+def validate_storage_data(data):
+    """Validate the entire known payload before a migration or read can proceed."""
+    if not isinstance(data, dict) or "records" not in data:
         raise ValueError("invalid_storage")
-    migrated = {"records": validate_stored_records(data.get("records", []))}
+    migrated = {"records": validate_stored_records(data["records"])}
     projection_version = data.get("projection_version")
     if isinstance(projection_version, int) and not isinstance(projection_version, bool):
         migrated["projection_version"] = projection_version
     return migrated
+
+
+def record_versions(records, keys):
+    """Return values covered by an explicit review, not unrelated bill history."""
+    requested = dict.fromkeys(keys)
+    for row in records:
+        key = (row["kind"], row["month"])
+        if key in requested:
+            requested[key] = (row["consumption"], row["cost"], row["deleted"])
+    return requested
+
+
+def require_reviewed_versions(records, expected):
+    """Refuse a stale confirmation; caller must hold the commit lock."""
+    if expected is not None and record_versions(records, expected) != expected:
+        raise ValueError("record_changed")
 
 
 def upsert(records, record):

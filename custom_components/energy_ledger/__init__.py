@@ -15,8 +15,8 @@ from homeassistant.util import dt as dt_util
 from .const import (DOMAIN, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
                     STORAGE_MINOR_VERSION, STORAGE_VERSION)
 from .ledger import (KINDS, merge_records, migrate_storage_data, remove,
-                     statistics, upsert, validate_record,
-                     validate_stored_records)
+                     require_reviewed_versions, statistics, upsert,
+                     validate_record, validate_storage_data)
 
 
 class LedgerStore(Store):
@@ -34,12 +34,11 @@ class LedgerManager:
         self.hass = hass
         self.entry = entry
         self.records = []
-        # Keep the storage key stable across releases. HA migrates 1.1 to 1.2
-        # only after the complete old payload validates, then replaces it with
-        # an atomic write. Integration updates therefore retain every bill.
+        # The 1.3 migration rewrites previous files privately and atomically,
+        # retaining every validated bill and the Recorder projection marker.
         self.store = LedgerStore(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}",
-            atomic_writes=True, minor_version=STORAGE_MINOR_VERSION)
+            private=True, atomic_writes=True, minor_version=STORAGE_MINOR_VERSION)
         self.lock = asyncio.Lock()
         self.tz = ZoneInfo(entry.data["timezone"])
         self.currency = entry.data["currency"]
@@ -47,8 +46,9 @@ class LedgerManager:
         self.projection_ready = False
 
     async def load(self):
-        data = await self.store.async_load() or {}
-        self.records = validate_stored_records(data.get("records", []))
+        stored = await self.store.async_load()
+        data = {"records": []} if stored is None else validate_storage_data(stored)
+        self.records = data["records"]
         self.projection_ready = data.get("projection_version") == PROJECTION_VERSION
         if self.projection_ready:
             await self.publish()
@@ -131,17 +131,20 @@ class LedgerManager:
             if usage:
                 self.projected[kind] = (signature, usage[-1]["start"])
 
-    async def save_record(self, data):
+    async def save_record(self, data, *, reviewed=None):
         async with self.lock:
+            require_reviewed_versions(self.records, reviewed)
             record = validate_record(data, dt_util.utcnow(), self.tz)
             await self._commit(upsert(self.records, record))
 
-    async def delete_record(self, kind, month):
+    async def delete_record(self, kind, month, *, reviewed=None):
         async with self.lock:
+            require_reviewed_versions(self.records, reviewed)
             await self._commit(remove(self.records, kind, month))
 
-    async def save_records(self, incoming):
+    async def save_records(self, incoming, *, reviewed=None):
         async with self.lock:
+            require_reviewed_versions(self.records, reviewed)
             now = dt_util.utcnow()
             records = merge_records(self.records, incoming, now, self.tz)
             # Reject projection bounds before committing any of the batch.

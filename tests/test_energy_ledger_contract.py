@@ -114,9 +114,12 @@ class ContractTests(unittest.TestCase):
         constants = (COMPONENT / "const.py").read_text(encoding="utf-8")
         workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
         self.assertIn("atomic_writes=True", init)
+        self.assertIn("private=True", init)
         self.assertIn("migrate_storage_data", init)
         self.assertRegex(constants, r"STORAGE_VERSION\s*=\s*1")
-        self.assertRegex(constants, r"STORAGE_MINOR_VERSION\s*=\s*2")
+        self.assertRegex(constants, r"STORAGE_MINOR_VERSION\s*=\s*3")
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertIn("contents: read", workflow)
         for line in (line.strip() for line in workflow.splitlines()
                      if line.strip().startswith("- uses:")):
             reference = line.split("@", 1)[1].split()[0]

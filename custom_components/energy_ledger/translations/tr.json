@@ -69,7 +69,7 @@
       },
       "import_confirm": {
         "title": "Toplu aktarımı onayla",
-        "description": "{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir.\n\n{summary}"
+        "description": "{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Değiştirilen satırlar önceki → yeni biçiminde gösterilir. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir.\n\n{summary}"
       }
     },
     "error": {
@@ -80,10 +80,12 @@
       "invalid_unit": "Birim eşleşmiyor: elektrik kWh; doğalgaz ve su m3/m³ olmalıdır.",
       "duplicate_record": "Aynı kaynak ve ay birden fazla satırda bulunuyor; tek bir satır bırakın.",
       "ledger_full": "Yerel kayıt defterinin güvenlik sınırına ulaşıldı; hiçbir kayıt kaydedilmedi.",
-      "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin."
+      "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",
+      "record_changed": "Bu kayıtlar inceleme sırasında değişti. Güncel değerleri tekrar inceleyip onaylayın."
     },
     "abort": {
-      "no_records": "Silinecek fatura yok."
+      "no_records": "Silinecek fatura yok.",
+      "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin."
     }
   }
 }
