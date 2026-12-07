@@ -1,0 +1,429 @@
+/* Energy Ledger · Home Assistant local panel. No third-party assets or storage. */
+const TYPE = 'energy_ledger/dashboard';
+const MANAGE = '/config/integrations/integration/energy_ledger';
+const KINDS = ['electricity', 'gas', 'water'];
+const UNITS = {electricity: 'kWh', gas: 'm³', water: 'm³'};
+const THEMES = ['all', ...KINDS];
+const MONEY = ['TRY', 'EUR', 'USD', 'GBP'];
+const ICON = {
+  all: '<path d="M4 4v16h16M9 16v-4m5 4V8m5 8V5"/>',
+  electricity: '<path d="m13 2-9 12h7l-1 8 10-12h-8l1-8Z"/>',
+  gas: '<path d="M12 22c4 0 7-3 7-7 0-4-2.5-7-5-9 0 4-2.5 5.5-2.5 5.5S13 6 8 2C8.5 8 5 10 5 15c0 4 3 7 7 7Z"/><path d="M12 22c-1.5 0-3-1-3-3 0-1.3 1-2.5 3-4 2 1.5 3 2.7 3 4 0 2-1.5 3-3 3Z"/>',
+  water: '<path d="M12 2C9 7 5 11.4 5 15a7 7 0 0 0 14 0c0-3.6-4-8-7-13Z"/><path d="M8 15a4 4 0 0 0 4 4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 6.7M20 5v6h-6"/>',
+  arrow: '<path d="M6 12h12m-5-5 5 5-5 5"/>',
+  chev: '<path d="m6 9 6 6 6-6"/>',
+};
+const icon = name => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+  stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"
+  aria-hidden="true">${ICON[name]}</svg>`;
+
+const COPY = {
+  tr: {
+    title: 'Enerji Takip', manage: 'Fatura yönetimi', refresh: 'Yenile', year: 'Fatura yılı',
+    recent: 'Son faturalar', all: 'Genel Bakış', electricity: 'Elektrik', gas: 'Doğal Gaz', water: 'Su',
+    total: 'Toplam fatura tutarı', yearBills: 'Kayıtlı faturalar', period: 'Aylık görünüm',
+    cost: 'Tutar', usage: 'Tüketim', details: 'Fatura dökümü', month: 'Dönem',
+    service: 'Tür', noBill: 'Kayıt yok', unavailable: 'Faturalar yüklenemedi.',
+    loading: 'Faturalar yükleniyor…', forbidden: 'Bu görünüm yalnızca yöneticilere açık.',
+    tryAgain: 'Tekrar dene', group: 'Fatura türü', metric: 'Grafik ölçüsü', bills: 'fatura',
+  },
+  en: {
+    title: 'Energy Ledger', manage: 'Manage bills', refresh: 'Refresh', year: 'Billing year',
+    recent: 'Recent bills', all: 'Overview', electricity: 'Electricity', gas: 'Natural Gas', water: 'Water',
+    total: 'Total billed', yearBills: 'Recorded bills', period: 'Monthly overview',
+    cost: 'Cost', usage: 'Usage', details: 'Bill breakdown', month: 'Period',
+    service: 'Type', noBill: 'No bill', unavailable: 'Could not load bills.',
+    loading: 'Loading bills…', forbidden: 'This view is only available to administrators.',
+    tryAgain: 'Try again', group: 'Bill type', metric: 'Chart measure', bills: 'bills',
+  },
+};
+
+const validYear = value => Number.isInteger(value) && value > 0 && value <= 9999;
+const validMonth = value => typeof value === 'string' && /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(value);
+const valuePattern = /^([0-9]{1,10})(?:\.([0-9]{1,6}))?$/;
+const SCALE = 1000000n;
+function readAmount(value) {
+  const match = typeof value === 'string' && valuePattern.exec(value);
+  // Ledger's Decimal str() may render the smallest allowed fractions as 1E-6.
+  if (!match && typeof value === 'string' && /^[1-9]E-6$/.test(value)) return BigInt(value[0]);
+  if (!match) return null;
+  const amount = BigInt(match[1]) * SCALE + BigInt((match[2] || '').padEnd(6, '0'));
+  return amount <= 1000000000n * SCALE ? amount : null;
+}
+
+function decode(raw) {
+  if (!raw || !MONEY.includes(raw.currency) || !validYear(raw.year)
+      || !validMonth(raw.current_month) || !Array.isArray(raw.records) || raw.records.length > 36
+      || !Array.isArray(raw.years) || !raw.years.includes(raw.year)) throw Error('Invalid ledger');
+  const seen = new Set();
+  const records = raw.records.map(row => {
+    if (!row || !KINDS.includes(row.kind) || !validMonth(row.month)
+        || Number(row.month.slice(0, 4)) !== raw.year) throw Error('Invalid bill');
+    const cost = readAmount(row.cost);
+    const usage = readAmount(row.consumption);
+    const key = `${row.kind}:${row.month}`;
+    if (cost === null || usage === null || seen.has(key)) throw Error('Invalid amount or duplicate');
+    seen.add(key);
+    return {kind: row.kind, month: row.month, cost, usage};
+  });
+  const years = [...new Set(raw.years.filter(validYear))].sort((a, b) => b - a);
+  return {year: raw.year, years, currency: raw.currency, records};
+}
+
+function sum(rows, metric) { return rows.reduce((total, row) => total + row[metric], 0n); }
+function getMonth(year, month) { return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`; }
+function latestMonth(rows) { return rows.map(row => row.month).sort().pop(); }
+
+const STYLE = /* css */ `
+:host {
+  display:block; min-height:100%; container-type:inline-size; color-scheme:light;
+  --surface:#fff; --page:#f4f5fa; --text:#1a2230; --muted:#556174; --line:#dae1ec;
+  --subtle:#f1f3f8; --accent:#244eaa; --accent-tint:#e7efff; --sky:#0556c3;
+  --electric:#6636a7; --electric-bg:#f0eaff; --gas:#985005; --gas-bg:#fff1df;
+  --water:#076594; --water-bg:#e2f4fb; --bar:#547dd3; --shadow:0 2px 4px #15203808,0 12px 34px #15203808;
+  background:var(--page); color:var(--text); font:400 16px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Arial,sans-serif;
+}
+:host([dark]) {
+  color-scheme:dark; --surface:#1b2431; --page:#121820; --text:#f4f6fb; --muted:#acbbd0;
+  --line:#364252; --subtle:#212c3c; --accent:#a2c4ff; --accent-tint:#243959; --sky:#a8cfff;
+  --electric:#d9beff; --electric-bg:#392e58; --gas:#ffc581; --gas-bg:#4a3524;
+  --water:#8edfff; --water-bg:#233c52; --bar:#729ce8; --shadow:0 2px 4px #0004,0 12px 30px #0002;
+}
+*,*::before,*::after { box-sizing:border-box; }
+h1,h2,h3,p { margin:0; } h1,h2,h3 { line-height:1.15; }
+a { color:var(--sky); text-decoration:none; }
+button,select,a.action { font:inherit; color:inherit; }
+button { border:0; cursor:pointer; background:none; }
+button:disabled { cursor:wait; opacity:.6; }
+:focus-visible { outline:3px solid var(--sky); outline-offset:3px; }
+svg { flex:none; vertical-align:middle; }
+.shell { max-width:1140px; margin:auto; padding:clamp(14px,3vw,32px) clamp(12px,3.4vw,40px) 48px; }
+.head { display:flex; gap:16px; justify-content:space-between; align-items:center; margin-bottom:24px; flex-wrap:wrap; }
+.brand,.actions { display:flex; gap:10px; align-items:center; }
+.actions { flex-wrap:wrap; }
+h1 { font-size:clamp(1.7rem,4.6vw,2.4rem); font-weight:750; letter-spacing:-.05em; }
+.mark { display:grid; place-items:center; border-radius:15px; width:46px; height:46px; flex:none;
+  color:#fff; background:linear-gradient(155deg,#619bfa,#2855b5 70%); box-shadow:0 4px 14px #245bb644; }
+.mark svg { width:23px; height:23px; }
+.action,select { display:inline-flex; gap:8px; align-items:center; justify-content:center; padding:0 14px;
+  min-height:44px; border:1px solid var(--line); border-radius:13px; background:var(--surface); font-weight:650; }
+a.action.primary { color:#fff; background:#2456b5; border-color:#2456b5; }
+a.action.primary:hover { background:#1c458f; border-color:#1c458f; }
+:host([dark]) a.action.primary { color:#111d38; background:#a5c4ff; border-color:#a5c4ff; }
+:host([dark]) a.action.primary:hover { background:#c3d8ff; border-color:#c3d8ff; }
+.top { display:grid; grid-template-columns: minmax(0,1.25fr) minmax(0,.95fr); grid-template-areas:"total recent"; gap:12px; }
+.hero { grid-area:total; }
+.recent { grid-area:recent; }
+.recent ul { list-style:none; margin:8px 0 0; padding:0; }
+.recent li { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,auto); gap:4px 12px;
+  align-items:center; border-bottom:1px solid var(--line); padding:8px 0; }
+.recent li:last-child { border-bottom:0; padding-bottom:0; }
+.recent strong { text-align:right; overflow-wrap:anywhere; }
+.recent .cat { line-height:1.15; }
+.recent .date { font-size:.83rem; margin-left:44px; display:block; }
+.recent .cost { align-self:center; }
+.action.icon { width:44px; padding:0; }
+.action:hover,select:hover { background:var(--subtle); }
+select { font-variant-numeric:tabular-nums; cursor:pointer; }
+.section { margin-top:24px; }
+.hero { isolation:isolate; position:relative; overflow:hidden; display:flex; flex-direction:column;
+  justify-content:space-between; gap:22px; min-height:212px; padding:clamp(19px,4vw,34px);
+  border-radius:27px; color:#f8fbff; background:#193272 linear-gradient(112deg,#111e47 0%,#1a367b 63%,#2856a5 100%);
+  box-shadow:var(--shadow); }
+.hero::after,.hero::before { position:absolute; z-index:-1; border:1px solid #a9d1ff49; pointer-events:none; border-radius:50%;
+  content:""; right:-1%; top:50%; width:260px; aspect-ratio:1; transform:translateY(-50%); }
+.hero::before { width:330px; right:-4%; box-shadow:0 0 0 40px #729df419; }
+.hero::after { box-shadow:0 0 0 23px #8bb2ff1c,inset 0 0 0 24px #7ca3f41b; }
+.hero-tag { align-self:flex-start; border:1px solid #b8d3ff51; border-radius:100px; padding:5px 11px;
+  font-size:.82rem; font-weight:700; letter-spacing:.02em; background:#fff1; }
+.hero-label { font-weight:620; color:#d9e6ff; font-size:.99rem; }
+.hero-value { overflow-wrap:anywhere; font-size:clamp(2.05rem,6vw,4.1rem); font-weight:750; letter-spacing:-.055em; line-height:1.05; margin:.13em 0; }
+.hero-note { color:#d9e6ff; font-size:.89rem; }
+.metric-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.card { min-width:0; padding:16px; background:var(--surface); border:1px solid var(--line); border-radius:20px; box-shadow:var(--shadow); }
+button.card { display:block; text-align:left; color:inherit; width:100%; }
+button.card:hover,button.card[aria-pressed=true] { background:var(--subtle); }
+button.card[aria-pressed=true] { border-color:var(--accent); }
+.cat { display:flex; align-items:center; gap:8px; font-weight:720; }
+.pict { --c:var(--accent); --p:var(--accent-tint); display:inline-grid; flex:none; place-items:center;
+  width:36px; height:36px; border-radius:11px; background:var(--p); color:var(--c); }
+.electricity .pict,.pict.electricity { --c:var(--electric); --p:var(--electric-bg); }
+.gas .pict,.pict.gas { --c:var(--gas); --p:var(--gas-bg); }
+.water .pict,.pict.water { --c:var(--water); --p:var(--water-bg); }
+.card-value { font-size:clamp(1.15rem,2.9vw,1.8rem); font-weight:740; letter-spacing:-.04em; margin:11px 0 3px; overflow-wrap:anywhere; }
+.quiet { color:var(--muted); }
+.numeric { font-variant-numeric:tabular-nums; }
+.filters { display:flex; gap:10px; align-items:center; flex-wrap:wrap; justify-content:space-between; margin:0 0 16px; }
+.segments { display:flex; flex-wrap:wrap; align-items:center; max-width:100%; gap:3px; background:var(--subtle);
+  border:1px solid var(--line); border-radius:15px; padding:3px; }
+.segment { flex:1 0 auto; min-height:44px; font-size:.93rem; font-weight:650; padding:6px 12px; border-radius:11px; color:var(--muted); }
+.segment:hover { color:var(--text); }
+.segment[aria-pressed=true] { color:var(--text); background:var(--surface); box-shadow:0 1px 3px #10204024; }
+.heading { display:flex; gap:.5rem; align-items:baseline; justify-content:space-between; flex-wrap:wrap; margin-bottom:14px; }
+h2 { font-size:clamp(1.25rem,3vw,1.6rem); font-weight:730; letter-spacing:-.035em; }
+h3 { font-size:1rem; }
+.chart-card { padding:clamp(14px,3vw,24px); }
+.chart-scale { margin:0 2px 3px; font-size:.78rem; text-align:right; color:var(--muted); }
+.chart { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:3px; margin:0 0 14px; }
+.point { display:grid; grid-template-rows:120px auto; grid-template-columns:minmax(0,1fr); gap:5px;
+  min-width:0; min-height:44px; padding:4px 1px 5px; border-radius:8px; color:var(--muted); }
+.point:hover,.point[aria-pressed=true] { background:var(--subtle); color:var(--text); font-weight:730; }
+.point[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--accent); }
+.well { position:relative; display:grid; align-items:end; justify-items:center; border-bottom:1px solid var(--line);
+  background:repeating-linear-gradient(to top,transparent 0,transparent calc(33.333% - 1px),var(--line) calc(33.333% - 1px),var(--line) 33.333%); }
+.column { width:65%; max-width:28px; height:max(3px,var(--size)); border-radius:5px 5px 1px 1px; background:var(--bar); }
+.point[aria-pressed=true] .column { background:var(--accent); }
+.missing { line-height:1; }
+.short { display:block; font-size:.77rem; }
+.readout { border-top:1px solid var(--line); padding-top:14px; }
+.readout-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:9px; }
+.readout-item { background:var(--subtle); border-radius:12px; padding:9px 11px; min-width:0; overflow-wrap:anywhere; font-size:.92rem; }
+.readout-item strong { display:block; font-size:1rem; margin-top:3px; }
+.detail { overflow:hidden; padding:0; }
+.detail summary { display:flex; justify-content:space-between; align-items:center; list-style:none;
+  gap:8px; min-height:54px; padding:14px 17px; cursor:pointer; font-weight:720; }
+.detail summary::-webkit-details-marker { display:none; }
+.detail summary:focus-visible { outline-offset:-4px; }
+.detail[open] summary svg { transform:rotate(180deg); }
+.table-wrap { overflow:auto; border-top:1px solid var(--line); padding:0 14px 8px; }
+table { border-collapse:collapse; width:100%; font-size:.91rem; text-align:left; }
+th,td { padding:10px 6px; border-bottom:1px solid var(--line); }
+td.align,th.align { text-align:right; font-variant-numeric:tabular-nums; }
+tr:last-child td { border-bottom:0; }
+.empty { padding:22px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden;
+  clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+@container(max-width:610px) {
+  .head { margin-bottom:14px; }
+  .top { grid-template-columns:minmax(0,1fr); grid-template-areas:"recent" "total"; }
+  .hero { min-height:176px; border-radius:21px; } .hero::after,.hero::before { right:-90px; }
+  .metric-grid { grid-template-columns:1fr; gap:7px; }
+  button.card { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 8px; padding:10px 12px; border-radius:16px; }
+  button.card .cat { grid-row:span 2; }
+  .card-value { margin:0; text-align:right; }
+  button.card .quiet { text-align:right; font-size:.83rem; }
+  .segments { width:100%; }
+  .segment { padding-inline:8px; }
+  .chart { grid-template-columns:repeat(6,minmax(0,1fr)); row-gap:5px; }
+  .point { grid-template-rows:72px auto; }
+  .readout-list { grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); }
+}
+@media(forced-colors:active) {
+  .column { background:CanvasText; forced-color-adjust:none; }
+  .segment[aria-pressed=true],.point[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-2px; }
+}
+`;
+
+class EnergyLedgerPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode: 'open'});
+    this.shadowRoot.innerHTML = '<style>' + STYLE + '</style><main class="shell"></main>';
+    this.main = this.shadowRoot.querySelector('main');
+    this.category = 'all';
+    this.metric = 'cost';
+    this.sequence = 0;
+    this.onFocus = () => { if (this.data && !this.loading) this.load(this.data.year, true); };
+    this.prefersDark = matchMedia('(prefers-color-scheme: dark)');
+    this.updateTheme = () => {
+      this.toggleAttribute('dark', this._hass?.themes?.darkMode ?? this.prefersDark.matches);
+    };
+    this.main.addEventListener('click', event => this.click(event));
+    this.main.addEventListener('change', event => {
+      if (event.target.id === 'ledger-year') this.load(Number(event.target.value));
+    });
+  }
+
+  set hass(value) {
+    const previous = this._hass;
+    this._hass = value;
+    this.updateTheme();
+    const menu = this.shadowRoot.querySelector('ha-menu-button');
+    if (menu) menu.hass = value;
+    const identityChanged = previous?.user?.id !== value?.user?.id
+      || previous?.user?.is_admin !== value?.user?.is_admin || previous?.connection !== value?.connection;
+    if (identityChanged) {
+      this.sequence++;
+      this.data = undefined;
+      this.month = undefined;
+      this.loading = false;
+      this.error = false;
+      if (this.isConnected && value?.user?.is_admin) this.load();
+      else this.render();
+    } else if (previous?.language !== value?.language) this.render();
+  }
+
+  set narrow(value) {
+    this._narrow = value;
+    const menu = this.shadowRoot.querySelector('ha-menu-button');
+    if (menu) menu.narrow = value;
+  }
+
+  connectedCallback() {
+    this.updateTheme();
+    this.render();
+    this.prefersDark.addEventListener('change', this.updateTheme);
+    window.addEventListener('focus', this.onFocus);
+    if (this._hass?.user?.is_admin && !this.loading) this.load();
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('focus', this.onFocus);
+    this.prefersDark.removeEventListener('change', this.updateTheme);
+    this.sequence++;
+    this.data = undefined;
+    this.month = undefined;
+    this.error = this.loading = false;
+    this.main.replaceChildren();
+  }
+
+  get language() {
+    return this._hass?.language?.toLowerCase().startsWith('tr') ? 'tr' : 'en';
+  }
+
+  async load(year, quiet = false) {
+    if (!this.isConnected || !this._hass?.user?.is_admin) return;
+    const sequence = ++this.sequence;
+    this.error = false;
+    this.loading = true;
+    if (!quiet) this.render();
+    try {
+      const query = {type: TYPE};
+      if (validYear(year)) query.year = year;
+      const result = decode(await this._hass.callWS(query));
+      if (sequence !== this.sequence) return;
+      this.data = result;
+      if (this.month?.slice(0, 4) !== getMonth(result.year, 1).slice(0, 4)) this.month = undefined;
+    } catch {
+      if (sequence !== this.sequence) return;
+      if (quiet && this.data) return;
+      this.data = undefined;
+      this.error = true;
+    } finally {
+      if (sequence === this.sequence) {
+        this.loading = false;
+        this.render();
+      }
+    }
+  }
+
+  click(event) {
+    const button = event.target.closest('button');
+    if (!button || !this._hass?.user?.is_admin) return;
+    const {category, metric, month, refresh} = button.dataset;
+    if (refresh !== undefined) { this.load(this.data?.year); return; }
+    if (THEMES.includes(category)) {
+      this.category = category;
+      if (category === 'all') this.metric = 'cost';
+      // A new category opens on its newest actual bill, if available.
+      this.month = undefined;
+    } else if (['cost', 'usage'].includes(metric) && this.category !== 'all') this.metric = metric;
+    else if (validMonth(month)) this.month = month;
+    else return;
+    this.render();
+  }
+
+  render() {
+    const wasOpen = this.main.querySelector('details')?.open;
+    const focused = this.shadowRoot.activeElement?.dataset?.key;
+    const words = COPY[this.language];
+    const locale = this.language === 'tr' ? 'tr-TR' : 'en-US';
+    const data = this.data;
+    const action = `<a class="action primary" href="${MANAGE}">${icon('plus')}${words.manage}</a>`;
+    const currency = data && new Intl.NumberFormat(locale, {style:'currency', currency:data.currency});
+    const precise = new Intl.NumberFormat(locale, {maximumFractionDigits:6});
+    const date = (month, form='long') => new Intl.DateTimeFormat(locale, {month:form, timeZone:'UTC'}).format(
+      new Date(`${month}-01T12:00:00Z`));
+    const amount = (micro, metric, unit) => metric === 'cost' ? currency.format(Number(micro) / Number(SCALE))
+      : `${precise.format(Number(micro) / Number(SCALE))} ${unit}`;
+    const tags = data ? [
+      `<label for="ledger-year" class="sr-only">${words.year}</label><select id="ledger-year" data-key="year">`,
+      data.years.map(year => `<option value="${year}" ${year === data.year ? 'selected' : ''}>${year}</option>`).join(''),
+      '</select>',
+    ].join('') : '';
+    const allowed = this._hass?.user?.is_admin === true;
+    const head = `<header class="head"><div class="brand"><ha-menu-button></ha-menu-button>
+      <span class="mark">${icon('all')}</span><h1>${words.title}</h1></div>
+      ${allowed ? `<div class="actions">${tags}<button class="action icon" type="button" data-refresh
+      data-key="refresh" aria-label="${words.refresh}" title="${words.refresh}">${icon('refresh')}</button>${action}</div>` : ''}</header>`;
+
+    let content = '';
+    if (!allowed || !data) {
+      const message = this._hass?.user && !allowed ? words.forbidden : this.error ? words.unavailable : words.loading;
+      content = `<section class="card empty" role="status"><p>${message}</p>
+        ${this.error && allowed ? `<button type="button" class="action" data-refresh data-key="retry">${words.tryAgain}</button>` : ''}</section>`;
+    } else {
+      const records = data.records;
+      const rows = this.category === 'all' ? records : records.filter(row => row.kind === this.category);
+      const monthList = Array.from({length:12}, (_, index) => getMonth(data.year, index + 1));
+      const monthly = new Map(monthList.map(month => [month, rows.filter(row => row.month === month)]));
+      const selected = this.month ?? latestMonth(rows);
+      const selectedRows = monthly.get(selected) ?? [];
+      const peak = Math.max(1, ...[...monthly.values()].map(items => Number(sum(items, this.metric))));
+      const shown = (items, metric, unit) => items.length ? amount(sum(items, metric), metric, unit) : '—';
+      const segments = (values, active, attribute, label) =>
+        `<div class="segments" role="group" aria-label="${label}">${values.map(key =>
+          `<button type="button" class="segment" data-${attribute}="${key}" data-key="${attribute}-${key}"
+            aria-pressed="${active === key}">${words[key]}</button>`).join('')}</div>`;
+      const cards = KINDS.map(kind => {
+        const bills = records.filter(row => row.kind === kind);
+        return `<button class="card ${kind}" type="button" data-key="card-${kind}" data-category="${kind}" aria-pressed="${this.category === kind}">
+          <span class="cat"><span class="pict">${icon(kind)}</span>${words[kind]}</span>
+          <span class="card-value numeric">${shown(bills, 'cost')}</span>
+          <span class="quiet numeric">${bills.length ? shown(bills, 'usage', UNITS[kind]) : words.noBill}</span>
+        </button>`;
+      }).join('');
+      const recent = records.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind))
+        .slice(0,3);
+      const peakLabel = amount(BigInt(peak === 1 && !rows.some(row => row[this.metric] > 0n) ? 0 : peak), this.metric, UNITS[this.category]);
+      const points = monthList.map(month => {
+        const bills = monthly.get(month);
+        const number = sum(bills, this.metric);
+        const ratio = Math.round(10000 * Number(number) / peak) / 100;
+        const value = bills.length ? amount(number, this.metric, UNITS[this.category]) : words.noBill;
+        return `<button class="point" type="button" data-month="${month}" data-key="point-${month}"
+          aria-pressed="${selected === month}" aria-label="${date(month)}: ${value}" title="${date(month)}: ${value}">
+          <span class="well" aria-hidden="true">${bills.length ?
+            `<span class="column" style="--size:${ratio}%"></span>` : '<span class="missing">·</span>'}</span>
+          <span class="short" aria-hidden="true">${date(month,'short')}</span></button>`;
+      }).join('');
+      const readout = !selected ? '' : `<div class="readout" aria-live="polite"><h3>${date(selected)} ${data.year}</h3>
+        ${selectedRows.length ? `<div class="readout-list">${selectedRows.map(row =>
+          `<div class="readout-item ${row.kind}"><span class="quiet">${words[row.kind]}</span>
+            <strong class="numeric">${amount(row.cost, 'cost')}</strong><span class="quiet numeric">${amount(row.usage, 'usage', UNITS[row.kind])}</span></div>`).join('')}</div>`
+          : `<p class="quiet">${words.noBill}</p>`}</div>`;
+      const table = rows.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind));
+      const rowHTML = row => `<tr><td>${date(row.month)}</td><td>${words[row.kind]}</td>
+        <td class="align">${amount(row.usage, 'usage', UNITS[row.kind])}</td><td class="align">${amount(row.cost,'cost')}</td></tr>`;
+      content = `<div class="top"><section class="recent card" aria-labelledby="recent-title"><h2 id="recent-title">${words.recent}</h2>
+        ${recent.length ? `<ul>${recent.map(row => `<li><div><span class="cat"><span class="pict ${row.kind}">${icon(row.kind)}</span>${words[row.kind]}</span>
+          <span class="quiet date">${date(row.month)}</span></div><strong class="numeric cost">${amount(row.cost,'cost')}</strong></li>`).join('')}</ul>`
+          : `<p class="quiet">${words.noBill}</p>`}</section><section class="hero" aria-label="${words.total}">
+        <span class="hero-tag">${data.year}</span><div>
+        <p class="hero-label">${words.total}</p><p class="hero-value numeric">${shown(records,'cost')}</p>
+        <p class="hero-note">${words.yearBills}: ${records.length}</p></div></section></div>
+        <div class="metric-grid section" aria-label="${words.group}">${cards}</div>
+        <section class="section" aria-labelledby="period-title">
+          <div class="filters">${segments(THEMES,this.category,'category',words.group)}
+            ${this.category === 'all' ? '' : segments(['cost','usage'],this.metric,'metric',words.metric)}</div>
+          <div class="card chart-card"><div class="heading"><h2 id="period-title">${words.period}</h2>
+            <span class="quiet">${this.metric === 'cost' ? data.currency : UNITS[this.category]}</span></div>
+            ${rows.length ? `<div class="chart-scale numeric" aria-hidden="true">${peakLabel}</div><div class="chart" role="group" aria-label="${words.period}">${points}</div>${readout}` :
+              `<div class="empty"><p class="quiet">${words.noBill}</p></div>`}</div></section>
+        ${rows.length ? `<details class="section card detail" ${wasOpen ? 'open' : ''}><summary data-key="details">${words.details}${icon('chev')}</summary>
+          <div class="table-wrap"><table><thead><tr><th scope="col">${words.month}</th>
+          <th scope="col">${words.service}</th><th scope="col" class="align">${words.usage}</th>
+          <th scope="col" class="align">${words.cost}</th></tr></thead><tbody>${table.map(rowHTML).join('')}</tbody></table></div></details>` : ''}`;
+    }
+    this.main.lang = this.language;
+    this.main.setAttribute('aria-busy', String(this.loading));
+    this.main.innerHTML = head + content;
+    const menu = this.shadowRoot.querySelector('ha-menu-button');
+    menu.hass = this._hass;
+    menu.narrow = this._narrow;
+    if (focused) [...this.main.querySelectorAll('[data-key]')].find(node => node.dataset.key === focused)?.focus({preventScroll:true});
+  }
+}
+if (!customElements.get('energy-ledger-panel')) customElements.define('energy-ledger-panel', EnergyLedgerPanel);

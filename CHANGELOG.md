@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Add a local, bilingual administrator sidebar panel. Recent bills and native bill management are prominent; year and utility filters, monthly cost/usage charts and an expandable bill breakdown are available below. Support narrow screens, keyboard navigation and the Home Assistant light/dark preference.
+- Keep all bill writes in the existing Home Assistant Configure flow. The panel uses a read-only, administrator-checked WebSocket response containing only the selected year's active bills. No changes to storage, Recorder, summary entities or the built-in Energy dashboard.
+- Verify the dashboard with isolated protocol tests and a synthetic browser fixture. Live Home Assistant acceptance is pending.
+
 ## 0.4.2
 
 - Use Home Assistant private, atomic ledger file writes. Migrate Store 1.1/1.2 to 1.3 while preserving bill rows, deletion markers and the Recorder projection marker. This does not encrypt the ledger or restrict Home Assistant readers of its summary entities or projected history.

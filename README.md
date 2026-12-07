@@ -4,6 +4,8 @@
 
 Record monthly electricity, natural gas and water bills inside Home Assistant, then use their consumption and cost statistics in the Energy dashboard. No bank account, cloud account or meter hardware is required.
 
+Open **Energy Ledger** in the Home Assistant sidebar to see recent bills, recorded annual totals, and month-by-month electricity, gas and water. Select a chart month for exact amounts or expand **Bill breakdown**. The panel is for administrators only; it does not replace the built-in Energy dashboard. The panel and its assets work locally with no CDN or cloud requests.
+
 This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.4.2 restricts the ledger file permissions and protects confirmations against concurrent bill edits. Its unit and isolated SQLite Recorder tests pass; this release has not been installed or accepted on a live Home Assistant system.
 
 ## 1. What it records
@@ -39,7 +41,7 @@ The repository is public, but is not in the default HACS catalogue. Use **HACS â
 
 ## 3. Add or correct a bill
 
-1. Open the integration's **Configure** menu and select **Add / correct bill**.
+1. In the sidebar panel, choose **Manage bills**, then **Configure â†’ Add / correct bill**.
 2. Select the resource and enter its accounting month as `YYYY-MM`, for example `2026-01`.
 3. Enter the month's consumption and total bill cost. A decimal point or comma is accepted; do not use thousands separators. Values must be between 0 and 1,000,000,000, with at most six decimal places.
 4. Review the new and previous values, then confirm. Closing the form before confirmation does not save the bill.

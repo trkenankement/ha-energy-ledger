@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enerji Takip · sentetik test</title>
+<style>body { margin:0; } #test-result { margin:0; white-space:pre-wrap; }</style>
+<energy-ledger-panel></energy-ledger-panel>
+<pre id="test-result">Pending</pre>
+<script type="module">
+import '../custom_components/energy_ledger/frontend/energy-ledger-panel.js';
+
+const output = document.querySelector('#test-result');
+const panel = document.querySelector('energy-ledger-panel');
+const root = panel.shadowRoot;
+const auth = {user: {id:'fixture', is_admin:true}, language:'tr', themes:{darkMode:true}};
+const read = (kind, month, consumption, cost) => ({kind, month, consumption, cost});
+const data = {
+  currency:'TRY', years:[2026, 2025], year:2026, current_month:'2026-12',
+  records:[
+    read('electricity','2026-04','160.4','740.50'),
+    read('gas','2026-04','0','0'),
+    read('water','2026-09','13','400.75'),
+    read('gas','2026-12','280','600.25'),
+    read('electricity','2026-12','200','810.40'),
+    read('water','2026-12','29','530.10'),
+  ],
+};
+const queries = [];
+const settled = () => new Promise(resolve => setTimeout(resolve, 35));
+function expect(condition, why) { if (!condition) throw Error(why); }
+function button(selector) { return root.querySelector(selector); }
+
+try {
+  panel.hass = {
+    ...auth,
+    callWS: async request => {
+      queries.push(request);
+      return request.year === 2025 ? {...data, year:2025, records:[]} : data;
+    },
+  };
+  await settled();
+  expect(panel.hasAttribute('dark'), 'Uses HA dark preference');
+  expect(root.querySelector('h1').textContent === 'Enerji Takip', 'Turkish title');
+  expect(button('a.primary').getAttribute('href') === '/config/integrations/integration/energy_ledger', 'Native settings anchor');
+  expect(button('.recent li:last-child').textContent.includes('Su'), 'Recent bills are present');
+  expect(button('.hero-value').textContent.includes('3.082,00'), 'Correct annual cost value');
+  expect(button('.table-wrap table').rows.length === 7, 'Exact bill breakdown');
+  expect(!button('details').open, 'Progressive detail');
+  expect(document.documentElement.scrollWidth <= window.innerWidth, 'No page overflow');
+  button('[data-key=category-gas]').focus();
+  button('[data-key=category-gas]').click();
+  expect(root.activeElement?.dataset.key === 'category-gas', 'Keyboard focus remains on filter');
+  button('[data-key=metric-usage]').click();
+  expect(button('[data-month="2026-04"]').getAttribute('aria-label').includes('0 m³'), 'Billed zero is distinct');
+  expect(button('[data-month="2026-01"]').getAttribute('aria-label').includes('Kayıt yok'), 'Missing is not zero');
+  button('[data-month="2026-01"]').click();
+  expect(button('.readout').textContent.includes('Kayıt yok'), 'Monthly keyboard buttons update exact readout');
+  button('summary').click();
+  expect(button('details').open, 'Native details can open');
+  const year = button('#ledger-year');
+  year.value = '2025';
+  year.dispatchEvent(new Event('change', {bubbles:true}));
+  await settled();
+  expect(queries.at(-1).year === 2025, 'Only chosen year is fetched');
+  expect(!button('.point') && button('.chart-card').textContent.includes('Kayıt yok'), 'Empty category-year correctly shown');
+  panel.hass = {...auth, user:{id:'other', is_admin:false}, callWS:() => { throw Error('Never query as non-admin'); }};
+  expect(!button('.hero') && !button('a.primary'), 'No prior admin data after account changes');
+  expect(root.textContent.includes('yalnızca yöneticilere'), 'Non-admin sees permission state');
+  const oldSession = {};
+  let late;
+  panel.hass = {...auth, connection:oldSession, callWS:() => new Promise(resolve => { late = resolve; })};
+  panel.hass = {...auth, user:{id:'other', is_admin:false}};
+  late(data);
+  await settled();
+  expect(!button('.hero'), 'Late responses cannot restore revoked session data');
+  panel.hass = {...auth, language:'en', themes:{darkMode:false}, callWS:async () => data};
+  await settled();
+  expect(!panel.hasAttribute('dark') && root.querySelector('h1').textContent === 'Energy Ledger', 'English/light fallback');
+  output.textContent = 'PASS: fixture checks';
+} catch (error) {
+  output.textContent = 'FAIL: ' + error.message;
+}
+</script>

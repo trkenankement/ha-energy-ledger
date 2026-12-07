@@ -4,6 +4,8 @@
 
 Elektrik, doğalgaz ve su faturalarının aylık tüketimini ve tutarını Home Assistant içinde kaydedin; ardından Enerji ekranında tüketim ve maliyet olarak görüntüleyin. Banka/bulut hesabı veya akıllı sayaç gerekmez.
 
+Home Assistant yan menüsündeki **Enerji Takip** panelinde son faturalar, seçili yıla ait toplamlar ve elektrik, doğal gaz ve su için aylık grafik yer alır. Tutarları görmek için bir ay seçin; tüm kayıtlar **Fatura dökümü** altında. Panel yalnız yöneticilere açıktır. Home Assistant'ın kendi Enerji ekranı değişmez; panel ve dosyaları internete çıkmadan çalışır.
+
 Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.2, önceki fatura değerlerinin güncelliğini onay sırasında denetler ve fatura dosyasını daha kısıtlı izinlerle saklar. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm canlı Home Assistant sistemine kurulup kabul edilmemiştir.
 
 ## 1. Neleri kaydeder?
@@ -39,7 +41,7 @@ Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yo
 
 ## 3. Fatura ekleme ve düzeltme
 
-1. Entegrasyonun **Yapılandır** menüsünden **Fatura ekle / düzelt** seçin.
+1. Yan menüdeki **Enerji Takip → Fatura yönetimi → Yapılandır → Fatura ekle / düzelt** yolunu izleyin.
 2. Kaynağı ve muhasebe ayını `YYYY-MM` biçiminde girin: örneğin `2026-01`.
 3. Aylık tüketim ve toplam fatura tutarını yazın. Ondalık virgül veya nokta kullanılabilir; binlik ayırıcı kullanmayın. Değerler 0–1.000.000.000 arasında, en fazla altı ondalık basamaklı olmalıdır.
 4. Yeni/eski değerleri inceleyip onaylayın. Onaylamadan formu kapatmak kaydetmez.
