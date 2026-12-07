@@ -175,24 +175,11 @@ class LedgerManager:
             async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
 
-async def async_setup(hass, _config):
-    """Enable the dashboard only when Home Assistant's frontend is available."""
-    if "frontend" in hass.config.components:
-        from .panel import setup
-
-        await setup(hass)
-    return True
-
-
 async def async_setup_entry(hass, entry):
     manager = LedgerManager(hass, entry)
     migration_needed = await manager.load()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    if "frontend" in hass.config.components:
-        from .panel import add_entry
-
-        await add_entry(hass)
     if migration_needed:
         entry.async_on_unload(async_at_started(hass, manager.migrate_projection))
     entry.async_on_unload(async_track_time_change(hass, manager.refresh, minute=5, second=0))
@@ -202,9 +189,5 @@ async def async_setup_entry(hass, entry):
 async def async_unload_entry(hass, entry):
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         hass.data[DOMAIN].pop(entry.entry_id)
-        if "frontend" in hass.config.components:
-            from .panel import remove_entry
-
-            remove_entry(hass)
         return True
     return False

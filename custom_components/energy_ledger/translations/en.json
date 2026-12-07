@@ -30,16 +30,17 @@
   "options": {
     "step": {
       "init": {
-        "title": "Manage monthly bills",
+        "title": "Bill ledger",
         "menu_options": {
           "record": "Add / correct bill",
           "delete": "Delete bill",
-          "import": "Import multiple bills"
+          "import": "Paste a batch",
+          "import_excel": "Upload an Excel workbook"
         }
       },
       "record": {
         "title": "Add / correct bill",
-        "description": "1. Select the resource.\n2. Enter its accounting month as YYYY-MM, not automatically the payment month.\n3. Enter consumption (electricity: kWh; gas: billed m³ or kWh; water: m³) and total cost in your configured currency. Use a decimal point or comma, without thousands separators.\n\nYou will review and confirm next. Monthly bills do not provide measured daily usage.",
+        "description": "Enter the bill month as YYYY-MM. You will see any existing bill for the same month and resource before saving.",
         "data": {
           "kind": "Resource",
           "month": "Accounting month (YYYY-MM)",
@@ -71,6 +72,13 @@
       "import_confirm": {
         "title": "Confirm bill import",
         "description": "Import {count} records, replacing {replaced} existing bills. All rows are validated before saving; the same resource/month is not counted twice. Replacements show previous → new values. Missing months are retained. Monthly totals are allocated to the month's first hour, not measured daily usage.\n\n{summary}"
+      },
+      "import_excel": {
+        "title": "Upload an Excel workbook",
+        "description": "First visible sheet: Kind, Month, Unit, Consumption, Cost. Use YYYY-MM. The workbook is processed inside HA; no records are written before confirmation.",
+        "data": {
+          "workbook": "Excel workbook (.xlsx)"
+        }
       }
     },
     "error": {
@@ -82,7 +90,8 @@
       "duplicate_record": "The same resource and month appears more than once; keep a single row.",
       "ledger_full": "The local ledger safety limit has been reached; no record was saved.",
       "record_not_found": "That bill no longer exists. Reopen the form and choose a current record.",
-      "record_changed": "Bills changed while you were reviewing them. Review the current values before confirming again."
+      "record_changed": "Bills changed while you were reviewing them. Review the current values before confirming again.",
+      "invalid_workbook": "Choose a valid .xlsx workbook. Check its columns, size and that it has no formulas or external links. No changes were saved."
     },
     "abort": {
       "no_records": "There are no bills to delete.",

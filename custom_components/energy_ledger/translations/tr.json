@@ -1,5 +1,5 @@
 {
-  "title": "Energy Ledger",
+  "title": "Fatura Defteri",
   "selector": {
     "resource": {
       "options": {
@@ -30,16 +30,17 @@
   "options": {
     "step": {
       "init": {
-        "title": "Aylık faturaları yönet",
+        "title": "Fatura Defteri",
         "menu_options": {
           "record": "Fatura ekle / düzelt",
           "delete": "Fatura sil",
-          "import": "Toplu fatura aktar"
+          "import": "Metinden toplu aktar",
+          "import_excel": "Excel dosyası yükle"
         }
       },
       "record": {
         "title": "Fatura ekle / düzelt",
-        "description": "1. Kaynağı seçin.\n2. Muhasebe ayını YYYY-MM olarak girin; ödeme ayını otomatik olarak kullanmayın.\n3. Tüketimi (elektrik: kWh; gaz: faturadaki m³ veya kWh; su: m³) ve toplam tutarı seçtiğiniz para biriminde yazın. Ondalık virgül veya nokta kullanabilirsiniz; binlik ayırıcı kullanmayın.\n\nSonraki adımda inceleyip onaylayacaksınız. Aylık fatura gerçek günlük ölçüm sağlamaz.",
+        "description": "Fatura ayını YYYY-MM biçiminde girin. Aynı ay ve tür için eski kayıt önizlemede gösterilir.",
         "data": {
           "kind": "Kaynak",
           "month": "Muhasebe ayı (YYYY-MM)",
@@ -71,6 +72,13 @@
       "import_confirm": {
         "title": "Toplu aktarımı onayla",
         "description": "{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Değiştirilen satırlar önceki → yeni biçiminde gösterilir. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir.\n\n{summary}"
+      },
+      "import_excel": {
+        "title": "Excel dosyası yükle",
+        "description": "İlk görünür sayfada başlıklar: Tür, Dönem, Birim, Tüketim, Tutar. Dönem: YYYY-MM. Dosya HA içinde işlenir; kayıtlar onaydan önce yazılmaz.",
+        "data": {
+          "workbook": "Excel dosyası (.xlsx)"
+        }
       }
     },
     "error": {
@@ -82,7 +90,8 @@
       "duplicate_record": "Aynı kaynak ve ay birden fazla satırda bulunuyor; tek bir satır bırakın.",
       "ledger_full": "Yerel kayıt defterinin güvenlik sınırına ulaşıldı; hiçbir kayıt kaydedilmedi.",
       "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",
-      "record_changed": "Bu kayıtlar inceleme sırasında değişti. Güncel değerleri tekrar inceleyip onaylayın."
+      "record_changed": "Bu kayıtlar inceleme sırasında değişti. Güncel değerleri tekrar inceleyip onaylayın.",
+      "invalid_workbook": "Geçerli bir .xlsx dosyası seçin. Sütunları, dosya boyutunu ve formül/dış bağlantı olmadığını kontrol edin. Hiçbir satır kaydedilmedi."
     },
     "abort": {
       "no_records": "Silinecek fatura yok.",

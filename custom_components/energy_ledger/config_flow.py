@@ -1,12 +1,22 @@
 """HA-native forms: configure, enter, correct and delete monthly bills."""
 import probatio as vol
 from homeassistant import config_entries
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .ledger import (GAS_ENERGY_UNIT, parse_import, record_versions, row_unit,
                      validate_record, validate_timezone)
+
+from .xlsx_import import parse_xlsx
+
+
+def _read_uploaded_workbook(hass, file_id):
+    # Enter and leave the upload context on the executor, never on the HA event loop.
+    with process_uploaded_file(hass, file_id) as path:
+        return parse_xlsx(path)
+
 
 RESOURCE_OPTIONS = ["electricity", "gas", "gas_kwh", "water"]
 
@@ -48,10 +58,31 @@ class BillOptions(config_entries.OptionsFlow):
         return self.hass.data[DOMAIN][self.config_entry.entry_id]
 
     async def async_step_init(self, user_input=None):
-        return self.async_show_menu(step_id="init", menu_options=["record", "import", "delete"])
+        return self.async_show_menu(step_id="init", menu_options=["record", "import_excel", "import", "delete"])
 
     def summary(self, row):
-        return f"{row['kind']} · {row['month']} · {row['consumption']} {row_unit(row)} · {row['cost']} {self.manager.currency}"
+        unit = row_unit(row)
+        return f"{row['month']} · {row['kind']} · {row['consumption']} {unit} · {row['cost']} {self.manager.currency}"
+
+
+    async def async_step_import_excel(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                text = await self.hass.async_add_executor_job(
+                    _read_uploaded_workbook, self.hass, user_input["workbook"])
+            except (OSError, ValueError, KeyError):
+                errors["base"] = "invalid_workbook"
+            else:
+                try:
+                    self.pending_batch = parse_import(text, dt_util.utcnow(), self.manager.tz)
+                except ValueError as err:
+                    errors["base"] = str(err)
+                else:
+                    return await self.async_step_import_confirm()
+        return self.async_show_form(step_id="import_excel", errors=errors, data_schema=vol.Schema({
+            vol.Required("workbook"): selector.FileSelector(selector.FileSelectorConfig(accept=".xlsx")),
+        }))
 
     async def async_step_import(self, user_input=None):
         errors = {}
@@ -63,7 +94,7 @@ class BillOptions(config_entries.OptionsFlow):
             else:
                 return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import", errors=errors, data_schema=vol.Schema({
-            vol.Required("bills", default=(user_input or {}).get("bills", "")):
+            vol.Required("bills"):
                 selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
         }))
 
@@ -134,7 +165,7 @@ class BillOptions(config_entries.OptionsFlow):
             })
 
     async def async_step_delete(self, user_input=None):
-        choices = {f"{r['kind']}:{r['month']}": f"{r['kind']} · {r['month']} · {r['consumption']} {row_unit(r)} · {r['cost']} {self.manager.currency}"
+        choices = {f"{r['kind']}:{r['month']}": self.summary(r)
                    for r in self.manager.records if not r["deleted"]}
         if not choices:
             return self.async_abort(reason="no_records")

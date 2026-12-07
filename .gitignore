@@ -8,3 +8,11 @@ private/
 .env
 *.tar
 *.zip
+
+# Keep personal billing spreadsheets out of version control.
+*.xlsx
+*.xlsm
+*.xlsb
+*.xls
+*.ods
+!examples/fatura-sablonu.xlsx

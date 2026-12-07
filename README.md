@@ -4,9 +4,9 @@
 
 Record monthly electricity, natural gas and water bills inside Home Assistant, then use their consumption and cost statistics in the Energy dashboard. No bank account, cloud account or meter hardware is required.
 
-Open **Energy Ledger** in the Home Assistant sidebar to see recent bills, recorded annual totals, and month-by-month electricity, gas and water. Select a chart month for exact amounts or expand **Bill breakdown**. The panel is for administrators only; it does not replace the built-in Energy dashboard. The panel and its assets work locally with no CDN or cloud requests.
+Add, correct or import bills at **Settings → Devices & services → Energy Ledger → Configure**. Use the built-in **Energy** dashboard for charts and totals; there is no separate sidebar panel.
 
-This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.5.1 supports gas bills in their original kWh or m³. Its unit and isolated SQLite Recorder tests pass; this release has not yet been verified on live Home Assistant.
+This is a **custom integration**, not an official Home Assistant or Supervisor app. Version 0.6.0 removes the separate panel without changing existing bills or Energy sources.
 
 ## 1. What it records
 
@@ -41,7 +41,7 @@ The repository is public, but is not in the default HACS catalogue. Use **HACS �
 
 ## 3. Add or correct a bill
 
-1. In the sidebar panel, choose **Manage bills**, then **Configure → Add / correct bill**.
+1. Open **Settings → Devices & services → Energy Ledger → Configure → Add / correct bill**.
 2. Select the resource, including the billed unit for natural gas, and enter its accounting month as `YYYY-MM`, for example `2026-01`.
 3. Enter the month's consumption and total bill cost. A decimal point or comma is accepted; do not use thousands separators. Values must be between 0 and 1,000,000,000, with at most six decimal places.
 4. Review the new and previous values, then confirm. Closing the form before confirmation does not save the bill.
@@ -54,7 +54,11 @@ Changed bills are saved first, then the integration’s owned statistics are cle
 
 ### Import several bills
 
-Choose **Import bills** in Configure and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, `gas` with `kWh` or `m3`/`m³`, and `water` with `m3`/`m³`. Costs use the currency selected at setup. Decimal commas are accepted.
+In Configure, choose **Upload an Excel workbook**. Use the first visible sheet with **Kind | Month | Unit | Consumption | Cost** as headers (Turkish headers are also supported). Use `electricity`, `gas`, or `water` for Kind and `YYYY-MM` for Month. Save as `.xlsx` without formulas, macros or external links. At most 360 bills and a 2 MiB workbook are accepted. Formulas in the imported sheet are rejected; other sheets are not imported. Review old and new values before confirming; records omitted from the workbook remain unchanged.
+
+Download the [blank Excel template](examples/fatura-sablonu.xlsx). The template is Turkish; the first sheet is the input grid.
+
+Alternatively, choose **Paste a batch** and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, `gas` with `kWh` or `m3`/`m³`, and `water` with `m3`/`m³`. Costs use the currency selected at setup. Decimal commas are accepted.
 
 Review every row before confirming. All rows are validated before saving; duplicate resource/month pairs within one import are rejected. An existing resource/month is replaced, while months omitted from the import are preserved. At most 360 rows and 65,536 characters are accepted. Recorder publishing follows the local save; this is not an atomic database transaction and interrupted publishing is rebuilt on startup.
 
@@ -69,7 +73,7 @@ After saving a bill, let Recorder process its queue. Open **Settings → Dashboa
 | Natural gas (kWh) | `energy_ledger:gas_consumption_kwh` | `energy_ledger:gas_cost` |
 | Water | `energy_ledger:water_consumption` | `energy_ledger:water_cost` |
 
-For natural gas, the built-in Energy dashboard uses one unit class at a time: choose the gas statistic matching your bills and attach the shared gas cost once. The Energy Ledger panel can show both units separately when a year contains mixed bills. Select these external statistics, not the summary sensor entities. A unit’s consumption statistic may not appear until a bill using it has been saved.
+For natural gas, the built-in Energy dashboard uses one unit class at a time: choose the gas statistic matching your bills and attach the shared gas cost once. Do not combine the m³ and kWh totals. Select these external statistics, not the summary sensor entities. A unit’s consumption statistic may not appear until a bill using it has been saved.
 
 **Choose monthly or yearly views.** A whole monthly bill is allocated to the selected month's first hour. Daily/hourly graphs therefore show an accounting spike, not measured daily usage. No invented daily breakdown is generated.
 
@@ -78,6 +82,8 @@ For electricity, treat the bill as the whole-home grid total and smart plugs as 
 ## 5. Privacy and access
 
 The integration contains no cloud client, telemetry or outbound network code. Bill data stays with Home Assistant in its `.storage` ledger, Recorder statistics and backups. Summary entities expose totals, bill count and latest accounting month, but no longer expose complete bill rows. Installation/update tooling and unrelated HA integrations can still use the internet; this integration is not a firewall. No live packet-capture claim is made.
+
+Excel uses HA’s authenticated upload endpoint and is parsed by the HA server; no conversion service is used. HA cleans up the processed temporary upload. If you access HA through a remote cloud connection, the upload travels over that connection.
 
 Local does **not** mean admin-only or encrypted by this component. Users or clients allowed to read summary states can see totals, record counts and latest months. Recorder history created by 0.2.x and old backups may still contain complete bill attributes. Native configuration forms rely on Home Assistant's administrator permissions. Private file mode protects the raw ledger from other host users where supported; it does not change Recorder, past backups or Home Assistant read permissions. Protect HA access, host files and backups; never publish actual bills, `.storage`, credentials or backup archives to GitHub.
 
@@ -100,4 +106,4 @@ Run the synthetic unit and contract tests from the repository root:
 python -m unittest discover -s tests -v
 ```
 
-The 43 tests cover corrections, repeated entry, deletion, independent monthly totals, malformed input, sparse long history, incomplete hours, timezone windows, stored-row integrity, translations and import boundaries. Manager regressions execute the real manager classes against isolated Store and SQLite Recorder doubles: old hourly tails, backdated baselines, version-2 projection migration, ten concurrent corrections, restart recovery, failed Store writes and failed Recorder operations. These tests are not live Home Assistant acceptance, a comprehensive stress test or hassfest certification. Source-level no-network tests are not packet capture. The implementation uses HA's `async_add_external_statistics` API, cumulative sums and hourly UTC timestamps.
+Tests cover corrections, repeated entry, deletion, independent monthly totals, malformed input, sparse long history, incomplete hours, timezone windows, stored-row integrity, translations and import boundaries. Manager regressions execute the real manager classes against isolated Store and SQLite Recorder doubles: old hourly tails, backdated baselines, version-2 projection migration, ten concurrent corrections, restart recovery, failed Store writes and failed Recorder operations. These tests are not live Home Assistant acceptance, a comprehensive stress test or hassfest certification. Source-level no-network tests are not packet capture. The implementation uses HA's `async_add_external_statistics` API, cumulative sums and hourly UTC timestamps.

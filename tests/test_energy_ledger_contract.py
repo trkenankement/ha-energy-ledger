@@ -37,7 +37,11 @@ class ContractTests(unittest.TestCase):
         manifest = json.loads((COMPONENT / "manifest.json").read_text())
         self.assertEqual(manifest["domain"], "energy_ledger")
         self.assertEqual(manifest["requirements"], [])
-        self.assertEqual(manifest["dependencies"], ["recorder"])
+        self.assertEqual(manifest["dependencies"], ["recorder", "file_upload"])
+        self.assertNotIn("after_dependencies", manifest)
+        self.assertFalse((COMPONENT / "panel.py").exists())
+        self.assertFalse(list(COMPONENT.rglob("*.js")))
+        self.assertNotIn("async_register_command", (COMPONENT / "__init__.py").read_text())
         self.assertTrue(manifest["config_flow"])
 
     def test_translations_have_same_structure_and_placeholders(self):

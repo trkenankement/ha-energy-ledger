@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- Remove the duplicate sidebar dashboard and its custom endpoints. Use the built-in Energy dashboard for reports.
+- Add local Excel import to the native administrator configuration flow, sharing validation and explicit review with text import.
+- Keep the config entry, private Store and Recorder statistics unchanged. Turkish display name: Fatura Defteri.
+
+## 0.5.2
+
+- Add bill entry and correction to the legacy panel.
+
 ## 0.5.1
 
 - Enter or import natural gas bills using native kWh or m³. Keep one bill per resource and month and publish a single gas cost series; usage uses separate energy and volume statistics. Never convert or sum different units.
