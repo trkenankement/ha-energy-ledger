@@ -1,6 +1,10 @@
 """A locally bundled, read-only bill dashboard for HA administrators."""
 
+import hashlib
+import hmac
+import json
 import logging
+import secrets
 from pathlib import Path
 
 import probatio as vol
@@ -10,10 +14,11 @@ from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .ledger import row_unit
+from .ledger import record_versions, row_unit, validate_record
 
 PANEL_PATH = "energy-ledger"
-ASSET_URL = "/energy_ledger_assets/0.5.1-home.1/energy-ledger-panel.js"
+ASSET_URL = "/energy_ledger_assets/0.5.2/energy-ledger-panel.js"
+BILL_SECRET_KEY = f"{DOMAIN}_bill_review_secret"
 PANEL_KEY = f"{DOMAIN}_panel_registered"
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,6 +32,8 @@ async def setup(hass):
         )
     ])
     websocket_api.async_register_command(hass, ws_dashboard)
+    hass.data[BILL_SECRET_KEY] = secrets.token_bytes(32)
+    websocket_api.async_register_command(hass, ws_bill)
     hass.data[PANEL_KEY] = False
 
 
@@ -93,3 +100,67 @@ def ws_dashboard(hass, connection, msg):
     connection.send_result(
         msg["id"], dashboard_data(manager, dt_util.utcnow(), msg.get("year"))
     )
+
+
+def review_signature(secret, user_id, entry_id, row, version):
+    """Tie a confirmation to the authenticated user, payload and prior record."""
+    payload = json.dumps([user_id, entry_id, row, version], sort_keys=True,
+                         separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(secret, payload.encode(), hashlib.sha256).hexdigest()
+
+
+def public_bill(row):
+    return {key: row[key] for key in ("kind", "month", "unit", "consumption", "cost")}
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    vol.Required("type"): "energy_ledger/bill_v1",
+    vol.Required("kind"): vol.In(("electricity", "gas", "water")),
+    vol.Required("month"): vol.All(str, vol.Length(min=7, max=7)),
+    vol.Required("unit"): vol.In(("kWh", "m³")),
+    vol.Required("consumption"): vol.All(str, vol.Length(min=1, max=32)),
+    vol.Required("cost"): vol.All(str, vol.Length(min=1, max=32)),
+    vol.Optional("review"): vol.All(str, vol.Match(r"^[0-9a-f]{64}$")),
+})
+@websocket_api.async_response
+async def ws_bill(hass, connection, msg):
+    """Preview or update a single local bill using the same ledger as Options."""
+    manager = next(iter(hass.data.get(DOMAIN, {}).values()), None)
+    if manager is None:
+        connection.send_error(msg["id"], "not_found", "Ledger not available")
+        return
+    payload = {key: msg[key] for key in ("kind", "month", "unit", "consumption", "cost")}
+    try:
+        row = validate_record(payload, dt_util.utcnow(), manager.tz)
+        key = (row["kind"], row["month"])
+        versions = record_versions(manager.records, [key])
+        signature = review_signature(hass.data[BILL_SECRET_KEY], connection.user.id,
+                                     manager.entry.entry_id, row, versions[key])
+        if "review" not in msg:
+            previous = next((r for r in manager.records if not r["deleted"] and
+                             (r["kind"], r["month"]) == key), None)
+            connection.send_result(msg["id"], {
+                "bill": public_bill(row), "previous": public_bill(previous) if previous else None,
+                "review": signature,
+            })
+            return
+        if not hmac.compare_digest(signature, msg["review"]):
+            raise ValueError("record_changed")
+        # Re-check inside the manager lock and validate projection bounds before saving.
+        await manager.save_records([payload], reviewed=versions)
+    except ValueError as err:
+        code = str(err)
+        if code not in ("invalid_amount", "invalid_period", "invalid_unit", "unsupported_timezone",
+                        "record_changed", "ledger_full"):
+            _LOGGER.warning("Energy Ledger bill request failed validation")
+            code = "save_failed"
+        connection.send_error(msg["id"], code, code)
+        return
+    except Exception:
+        # The durable save may have happened before a Recorder outage. The UI
+        # must ask the user to verify the ledger rather than resubmit blindly.
+        _LOGGER.exception("Energy Ledger bill operation did not finish")
+        connection.send_error(msg["id"], "save_unverified", "Check the ledger before retrying")
+        return
+    connection.send_result(msg["id"], {"saved": True, "year": int(row["month"][:4])})
