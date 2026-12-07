@@ -1,15 +1,19 @@
 """Summary entities. Historical statistics are owned by the external source."""
 from decimal import Decimal
+
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
 from .const import DOMAIN, SIGNAL_UPDATED
-from .ledger import KINDS
+from .ledger import GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, row_unit
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     manager = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([BillSensor(manager, kind, metric)
-                        for kind in KINDS for metric in ["consumption", "cost"]])
+    entities = [BillSensor(manager, kind, metric)
+                for kind in KINDS for metric in ("consumption", "cost")]
+    entities.append(BillSensor(manager, "gas", GAS_ENERGY_METRIC))
+    async_add_entities(entities)
 
 
 class BillSensor(SensorEntity):
@@ -19,22 +23,34 @@ class BillSensor(SensorEntity):
         self.manager, self.kind, self.metric = manager, kind, metric
         self._attr_unique_id = f"{DOMAIN}_{kind}_{metric}"
         self._attr_name = f"Energy Ledger {kind} {metric}"
-        self._attr_native_unit_of_measurement = manager.currency if metric == "cost" else KINDS[kind]
-        self._attr_device_class = (SensorDeviceClass.MONETARY if metric == "cost" else
-                                  {"electricity": SensorDeviceClass.ENERGY,
-                                   "gas": SensorDeviceClass.GAS,
-                                   "water": SensorDeviceClass.WATER}[kind])
+        if metric == "cost":
+            self._attr_native_unit_of_measurement = manager.currency
+            self._attr_device_class = SensorDeviceClass.MONETARY
+        elif metric == GAS_ENERGY_METRIC:
+            self._attr_native_unit_of_measurement = GAS_ENERGY_UNIT
+            self._attr_device_class = SensorDeviceClass.ENERGY
+        else:
+            self._attr_native_unit_of_measurement = KINDS[kind]
+            self._attr_device_class = {
+                "electricity": SensorDeviceClass.ENERGY,
+                "gas": SensorDeviceClass.GAS,
+                "water": SensorDeviceClass.WATER,
+            }[kind]
         # No state_class: do not create a second live statistics stream.
+
+    def _rows(self):
+        return [r for r in self.manager.records if r["kind"] == self.kind and not r["deleted"]
+                and (self.metric == "cost" or
+                     row_unit(r) == self._attr_native_unit_of_measurement)]
 
     @property
     def native_value(self):
-        return sum((Decimal(r[self.metric]) for r in self.manager.records
-                    if r["kind"] == self.kind and not r["deleted"]), Decimal(0))
+        column = "cost" if self.metric == "cost" else "consumption"
+        return sum((Decimal(r[column]) for r in self._rows()), Decimal(0))
 
     @property
     def extra_state_attributes(self):
-        active = [r for r in self.manager.records
-                  if r["kind"] == self.kind and not r["deleted"]]
+        active = self._rows()
         return {"statistic_id": f"{DOMAIN}:{self.kind}_{self.metric}",
                 "accounting_method": "monthly_bill_at_month_start_not_daily_measurement",
                 "bill_count": len(active),

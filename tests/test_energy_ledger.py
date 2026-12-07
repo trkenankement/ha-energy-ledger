@@ -73,11 +73,26 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(len(merged), 2)
         self.assertEqual(ledger.merge_records(merged, rows, self.now, self.tz), merged)
 
+    def test_gas_uses_explicit_billing_unit_without_changing_bill_key(self):
+        rows = ledger.parse_import(
+            "kind;month;unit;consumption;cost\ngas;2026-01;kWh;123.4;240", self.now, self.tz
+        )
+        self.assertEqual(rows[0]["unit"], "kWh")
+        old = self.record("2026-01", "11", "120")
+        self.assertEqual(old["unit"], "m³")
+        updated = ledger.merge_records([old], rows, self.now, self.tz)
+        self.assertEqual(updated, rows)
+        self.assertEqual(ledger.statistics(updated, "gas", self.tz, self.now)[0], [])
+        usage, cost = ledger.statistics(updated, "gas", self.tz, self.now, unit="kWh")
+        self.assertEqual((usage[-1]["sum"], cost[-1]["sum"]), (123.4, 240))
+        self.assertNotEqual(ledger.record_versions([old], [("gas", "2026-01")]),
+                            ledger.record_versions([old | {"unit": "kWh"}], [("gas", "2026-01")]))
+
     def test_invalid_batch_does_not_change_original(self):
         header = "kind;month;unit;consumption;cost\n"
         for text in ["", header, "wrong;header\n",
-                     header + "gas;2026-01;kWh;12;240",
-                     header + "gas;2026-01;m3;12;240\ngas;2026-01;m3;13;260",
+                     header + "water;2026-01;kWh;12;240",
+                     header + "gas;2026-01;m3;12;240\ngas;2026-01;kWh;13;260",
                      header + "gas;2026-01;m3;12;240\nwater;2026-11;m3;2;30",
                      "x" * 65537, header + 'gas;"2026-01;m3;12;240']:
             with self.subTest(text=text[:80]), self.assertRaises(ValueError):
@@ -174,7 +189,7 @@ class BillingTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 ledger.validate_stored_records(invalid)
 
-    def test_storage_1_1_and_1_2_migrations_preserve_all_records(self):
+    def test_legacy_storage_migration_preserves_quantities_cost_and_markers(self):
         legacy = {
             "records": [
                 self.record("2026-01", "12", "240"),
@@ -183,14 +198,22 @@ class BillingTests(unittest.TestCase):
             ],
             "projection_version": 2,
         }
+        for row in legacy["records"]:
+            del row["unit"]
         snapshot = {"records": [dict(row) for row in legacy["records"]],
                     "projection_version": 2}
-        for old_minor in (1, 2):
+        migrated = {"records": [row | {"unit": "m³"} for row in snapshot["records"]],
+                    "projection_version": 2}
+        for old_minor in (1, 2, 3):
             with self.subTest(old_minor=old_minor):
-                self.assertEqual(ledger.migrate_storage_data(1, old_minor, legacy), snapshot)
+                self.assertEqual(ledger.migrate_storage_data(1, old_minor, legacy), migrated)
                 with self.assertRaisesRegex(ValueError, "invalid_storage"):
                     ledger.migrate_storage_data(1, old_minor, {"projection_version": 2})
         self.assertEqual(legacy, snapshot)
+        with self.assertRaisesRegex(ValueError, "invalid_storage"):
+            ledger.validate_storage_data(legacy, require_units=True)
+        with self.assertRaisesRegex(ValueError, "invalid_storage"):
+            ledger.migrate_storage_data(1, 3, {"records": [legacy["records"][0] | {"unit": "kWh"}]})
         with self.assertRaisesRegex(ValueError, "unsupported_storage_version"):
             ledger.migrate_storage_data(2, 0, legacy)
         with self.assertRaisesRegex(ValueError, "invalid_storage"):

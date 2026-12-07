@@ -1,6 +1,7 @@
 """Local bill recording and historical Energy statistics."""
 import asyncio
 from copy import deepcopy
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from homeassistant.components.recorder.statistics import async_add_external_statistics
@@ -14,7 +15,8 @@ from homeassistant.util import dt as dt_util
 
 from .const import (DOMAIN, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
                     STORAGE_MINOR_VERSION, STORAGE_VERSION)
-from .ledger import (KINDS, merge_records, migrate_storage_data, remove,
+from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, merge_records,
+                     migrate_storage_data, remove, row_unit,
                      require_reviewed_versions, statistics, upsert,
                      validate_record, validate_storage_data)
 
@@ -34,8 +36,8 @@ class LedgerManager:
         self.hass = hass
         self.entry = entry
         self.records = []
-        # The 1.3 migration rewrites previous files privately and atomically,
-        # retaining every validated bill and the Recorder projection marker.
+        # The 2.1 schema adds the actual billed unit. Its major version prevents
+        # older software from misinterpreting new kWh gas bills as m³.
         self.store = LedgerStore(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}",
             private=True, atomic_writes=True, minor_version=STORAGE_MINOR_VERSION)
@@ -47,7 +49,7 @@ class LedgerManager:
 
     async def load(self):
         stored = await self.store.async_load()
-        data = {"records": []} if stored is None else validate_storage_data(stored)
+        data = {"records": []} if stored is None else validate_storage_data(stored, require_units=True)
         self.records = data["records"]
         self.projection_ready = data.get("projection_version") == PROJECTION_VERSION
         if self.projection_ready:
@@ -58,7 +60,7 @@ class LedgerManager:
         return {"records": self.records, "projection_version": PROJECTION_VERSION}
 
     async def clear_statistics(self):
-        """Remove only this integration's six series before a format rebuild."""
+        """Remove only this integration's owned series before a rebuild."""
         done = asyncio.Event()
 
         def finished():
@@ -66,6 +68,7 @@ class LedgerManager:
 
         statistic_ids = [f"{DOMAIN}:{kind}_{metric}"
                          for kind in KINDS for metric in ("consumption", "cost")]
+        statistic_ids.append(f"{DOMAIN}:gas_{GAS_ENERGY_METRIC}")
         get_instance(self.hass).async_clear_statistics(statistic_ids, on_done=finished)
         async with asyncio.timeout(60):
             await done.wait()
@@ -105,31 +108,35 @@ class LedgerManager:
         """Upsert all owned series; do not touch other integrations' data."""
         now = dt_util.utcnow()
         for kind, unit in KINDS.items():
-            signature = tuple((r["month"], r["consumption"], r["cost"], r["deleted"])
+            signature = tuple((r["month"], row_unit(r), r["consumption"], r["cost"], r["deleted"])
                               for r in self.records if r["kind"] == kind)
-            previous = self.projected.get(kind)
             usage, costs = await self.hass.async_add_executor_job(
                 statistics, self.records, kind, self.tz, now)
-            # Unchanged monthly data needs only a new tail, not thousands of
-            # repeated database updates every hour. Mutations clear history first.
-            if previous and previous[0] == signature:
-                usage = [row for row in usage if row["start"] > previous[1]]
-                costs = [row for row in costs if row["start"] > previous[1]]
-            for metric, values, measurement, unit_class in [
+            sources = [
                 ("consumption", usage, unit, "energy" if kind == "electricity" else "volume"),
                 ("cost", costs, self.currency, None),
-            ]:
+            ]
+            if kind == "gas" and any(row[1] == GAS_ENERGY_UNIT for row in signature):
+                energy, _ = await self.hass.async_add_executor_job(
+                    partial(statistics, unit=GAS_ENERGY_UNIT), self.records, kind, self.tz, now)
+                sources.append((GAS_ENERGY_METRIC, energy, GAS_ENERGY_UNIT, "energy"))
+            for metric, values, measurement, unit_class in sources:
+                # Use each source's own latest published hour. Gas volume and
+                # gas energy can start in different months.
+                series_id = f"{DOMAIN}:{kind}_{metric}"
+                if previous := self.projected.get(series_id):
+                    if previous[0] == signature:
+                        values = [row for row in values if row["start"] > previous[1]]
                 if values:
                     async_add_external_statistics(self.hass, {
                         "mean_type": StatisticMeanType.NONE, "has_sum": True,
                         "name": f"Energy Ledger {kind} {metric}",
                         "source": DOMAIN,
-                        "statistic_id": f"{DOMAIN}:{kind}_{metric}",
+                        "statistic_id": series_id,
                         "unit_class": unit_class,
                         "unit_of_measurement": measurement,
                     }, values)
-            if usage:
-                self.projected[kind] = (signature, usage[-1]["start"])
+                    self.projected[series_id] = (signature, values[-1]["start"])
 
     async def save_record(self, data, *, reviewed=None):
         async with self.lock:

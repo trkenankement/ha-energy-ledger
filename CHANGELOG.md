@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- Enter or import natural gas bills using native kWh or m³. Keep one bill per resource and month and publish a single gas cost series; usage uses separate energy and volume statistics. Never convert or sum different units.
+- Upgrade the private ledger file to Store 2.1 on its original key. Preserve legacy m³ quantities, costs, deletions and the Recorder projection marker. Use a pre-upgrade backup if rolling back to an older release.
+- Distinguish units in the Energy Ledger panel and give mixed gas history separate consumption views. The administrator-only dashboard schema is versioned to prevent old open panels from misreading the new units.
+- Verify migration, corrections, deduplication and per-unit history via isolated tests. Live Home Assistant acceptance is pending.
+
 ## 0.5.0
 
 - Add a local, bilingual administrator sidebar panel. Recent bills and native bill management are prominent; year and utility filters, monthly cost/usage charts and an expandable bill breakdown are available below. Support narrow screens, keyboard navigation and the Home Assistant light/dark preference.

@@ -5,7 +5,10 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN
-from .ledger import KINDS, parse_import, record_versions, validate_record, validate_timezone
+from .ledger import (GAS_ENERGY_UNIT, parse_import, record_versions, row_unit,
+                     validate_record, validate_timezone)
+
+RESOURCE_OPTIONS = ["electricity", "gas", "gas_kwh", "water"]
 
 
 class EnergyLedgerFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -48,7 +51,7 @@ class BillOptions(config_entries.OptionsFlow):
         return self.async_show_menu(step_id="init", menu_options=["record", "import", "delete"])
 
     def summary(self, row):
-        return f"{row['kind']} · {row['month']} · {row['consumption']} {KINDS[row['kind']]} · {row['cost']} {self.manager.currency}"
+        return f"{row['kind']} · {row['month']} · {row['consumption']} {row_unit(row)} · {row['cost']} {self.manager.currency}"
 
     async def async_step_import(self, user_input=None):
         errors = {}
@@ -90,7 +93,12 @@ class BillOptions(config_entries.OptionsFlow):
         errors = {}
         if user_input is not None:
             try:
-                record = validate_record(user_input, dt_util.utcnow(), self.manager.tz)
+                bill = dict(user_input)
+                if bill["kind"] == "gas_kwh":
+                    bill.update(kind="gas", unit=GAS_ENERGY_UNIT)
+                else:
+                    bill.pop("unit", None)
+                record = validate_record(bill, dt_util.utcnow(), self.manager.tz)
             except ValueError as err:
                 errors["base"] = str(err)
             else:
@@ -99,7 +107,7 @@ class BillOptions(config_entries.OptionsFlow):
         defaults = user_input or {}
         return self.async_show_form(step_id="record", errors=errors, data_schema=vol.Schema({
             vol.Required("kind", default=defaults.get("kind", "gas")): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=list(KINDS), translation_key="resource")),
+                selector.SelectSelectorConfig(options=RESOURCE_OPTIONS, translation_key="resource")),
             vol.Required("month", default=defaults.get("month", "")): str,
             vol.Required("consumption", default=str(defaults.get("consumption", ""))): str,
             vol.Required("cost", default=str(defaults.get("cost", ""))): str,
@@ -126,7 +134,7 @@ class BillOptions(config_entries.OptionsFlow):
             })
 
     async def async_step_delete(self, user_input=None):
-        choices = {f"{r['kind']}:{r['month']}": f"{r['kind']} · {r['month']} · {r['consumption']} {KINDS[r['kind']]} · {r['cost']} {self.manager.currency}"
+        choices = {f"{r['kind']}:{r['month']}": f"{r['kind']} · {r['month']} · {r['consumption']} {row_unit(r)} · {r['cost']} {self.manager.currency}"
                    for r in self.manager.records if not r["deleted"]}
         if not choices:
             return self.async_abort(reason="no_records")

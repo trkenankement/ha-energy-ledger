@@ -1,9 +1,10 @@
 /* Energy Ledger · Home Assistant local panel. No third-party assets or storage. */
-const TYPE = 'energy_ledger/dashboard';
+const TYPE = 'energy_ledger/dashboard_v2';
 const MANAGE = '/config/integrations/integration/energy_ledger';
 const KINDS = ['electricity', 'gas', 'water'];
 const UNITS = {electricity: 'kWh', gas: 'm³', water: 'm³'};
 const THEMES = ['all', ...KINDS];
+const GAS_UNITS = ['m³', 'kWh'];
 const MONEY = ['TRY', 'EUR', 'USD', 'GBP'];
 const ICON = {
   all: '<path d="M4 4v16h16M9 16v-4m5 4V8m5 8V5"/>',
@@ -27,7 +28,7 @@ const COPY = {
     cost: 'Tutar', usage: 'Tüketim', details: 'Fatura dökümü', month: 'Dönem',
     service: 'Tür', noBill: 'Kayıt yok', unavailable: 'Faturalar yüklenemedi.',
     loading: 'Faturalar yükleniyor…', forbidden: 'Bu görünüm yalnızca yöneticilere açık.',
-    tryAgain: 'Tekrar dene', group: 'Fatura türü', metric: 'Grafik ölçüsü', bills: 'fatura',
+    tryAgain: 'Tekrar dene', group: 'Fatura türü', metric: 'Grafik ölçüsü', unit: 'Tüketim birimi', bills: 'fatura',
   },
   en: {
     title: 'Energy Ledger', manage: 'Manage bills', refresh: 'Refresh', year: 'Billing year',
@@ -36,7 +37,7 @@ const COPY = {
     cost: 'Cost', usage: 'Usage', details: 'Bill breakdown', month: 'Period',
     service: 'Type', noBill: 'No bill', unavailable: 'Could not load bills.',
     loading: 'Loading bills…', forbidden: 'This view is only available to administrators.',
-    tryAgain: 'Try again', group: 'Bill type', metric: 'Chart measure', bills: 'bills',
+    tryAgain: 'Try again', group: 'Bill type', metric: 'Chart measure', unit: 'Consumption unit', bills: 'bills',
   },
 };
 
@@ -61,12 +62,13 @@ function decode(raw) {
   const records = raw.records.map(row => {
     if (!row || !KINDS.includes(row.kind) || !validMonth(row.month)
         || Number(row.month.slice(0, 4)) !== raw.year) throw Error('Invalid bill');
+    if (row.unit !== UNITS[row.kind] && !(row.kind === 'gas' && row.unit === 'kWh')) throw Error('Invalid unit');
     const cost = readAmount(row.cost);
     const usage = readAmount(row.consumption);
     const key = `${row.kind}:${row.month}`;
     if (cost === null || usage === null || seen.has(key)) throw Error('Invalid amount or duplicate');
     seen.add(key);
-    return {kind: row.kind, month: row.month, cost, usage};
+    return {kind: row.kind, month: row.month, unit: row.unit, cost, usage};
   });
   const years = [...new Set(raw.years.filter(validYear))].sort((a, b) => b - a);
   return {year: raw.year, years, currency: raw.currency, records};
@@ -312,7 +314,7 @@ class EnergyLedgerPanel extends HTMLElement {
   click(event) {
     const button = event.target.closest('button');
     if (!button || !this._hass?.user?.is_admin) return;
-    const {category, metric, month, refresh} = button.dataset;
+    const {category, metric, month, refresh, unit} = button.dataset;
     if (refresh !== undefined) { this.load(this.data?.year); return; }
     if (THEMES.includes(category)) {
       this.category = category;
@@ -320,6 +322,7 @@ class EnergyLedgerPanel extends HTMLElement {
       // A new category opens on its newest actual bill, if available.
       this.month = undefined;
     } else if (['cost', 'usage'].includes(metric) && this.category !== 'all') this.metric = metric;
+    else if (GAS_UNITS.includes(unit)) { this.gasUnit = unit; this.month = undefined; }
     else if (validMonth(month)) this.month = month;
     else return;
     this.render();
@@ -357,32 +360,38 @@ class EnergyLedgerPanel extends HTMLElement {
     } else {
       const records = data.records;
       const rows = this.category === 'all' ? records : records.filter(row => row.kind === this.category);
+      const gasUnits = GAS_UNITS.filter(unit => rows.some(row => row.kind === 'gas' && row.unit === unit));
+      const chartUnit = this.category === 'gas' ?
+        (gasUnits.includes(this.gasUnit) ? this.gasUnit : gasUnits[0] || UNITS.gas) : UNITS[this.category];
+      const chartRows = this.metric === 'usage' ? rows.filter(row => row.unit === chartUnit) : rows;
       const monthList = Array.from({length:12}, (_, index) => getMonth(data.year, index + 1));
-      const monthly = new Map(monthList.map(month => [month, rows.filter(row => row.month === month)]));
-      const selected = this.month ?? latestMonth(rows);
+      const monthly = new Map(monthList.map(month => [month, chartRows.filter(row => row.month === month)]));
+      const selected = this.month ?? latestMonth(chartRows);
       const selectedRows = monthly.get(selected) ?? [];
       const peak = Math.max(1, ...[...monthly.values()].map(items => Number(sum(items, this.metric))));
       const shown = (items, metric, unit) => items.length ? amount(sum(items, metric), metric, unit) : '—';
       const segments = (values, active, attribute, label) =>
         `<div class="segments" role="group" aria-label="${label}">${values.map(key =>
           `<button type="button" class="segment" data-${attribute}="${key}" data-key="${attribute}-${key}"
-            aria-pressed="${active === key}">${words[key]}</button>`).join('')}</div>`;
+            aria-pressed="${active === key}">${words[key] || key}</button>`).join('')}</div>`;
       const cards = KINDS.map(kind => {
         const bills = records.filter(row => row.kind === kind);
+        const units = (kind === 'gas' ? GAS_UNITS : [UNITS[kind]]).filter(unit => bills.some(row => row.unit === unit));
+        const usage = units.map(unit => shown(bills.filter(row => row.unit === unit), 'usage', unit)).join(' · ');
         return `<button class="card ${kind}" type="button" data-key="card-${kind}" data-category="${kind}" aria-pressed="${this.category === kind}">
           <span class="cat"><span class="pict">${icon(kind)}</span>${words[kind]}</span>
           <span class="card-value numeric">${shown(bills, 'cost')}</span>
-          <span class="quiet numeric">${bills.length ? shown(bills, 'usage', UNITS[kind]) : words.noBill}</span>
+          <span class="quiet numeric">${bills.length ? usage : words.noBill}</span>
         </button>`;
       }).join('');
       const recent = records.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind))
         .slice(0,3);
-      const peakLabel = amount(BigInt(peak === 1 && !rows.some(row => row[this.metric] > 0n) ? 0 : peak), this.metric, UNITS[this.category]);
+      const peakLabel = amount(BigInt(peak === 1 && !chartRows.some(row => row[this.metric] > 0n) ? 0 : peak), this.metric, chartUnit);
       const points = monthList.map(month => {
         const bills = monthly.get(month);
         const number = sum(bills, this.metric);
         const ratio = Math.round(10000 * Number(number) / peak) / 100;
-        const value = bills.length ? amount(number, this.metric, UNITS[this.category]) : words.noBill;
+        const value = bills.length ? amount(number, this.metric, chartUnit) : words.noBill;
         return `<button class="point" type="button" data-month="${month}" data-key="point-${month}"
           aria-pressed="${selected === month}" aria-label="${date(month)}: ${value}" title="${date(month)}: ${value}">
           <span class="well" aria-hidden="true">${bills.length ?
@@ -392,11 +401,11 @@ class EnergyLedgerPanel extends HTMLElement {
       const readout = !selected ? '' : `<div class="readout" aria-live="polite"><h3>${date(selected)} ${data.year}</h3>
         ${selectedRows.length ? `<div class="readout-list">${selectedRows.map(row =>
           `<div class="readout-item ${row.kind}"><span class="quiet">${words[row.kind]}</span>
-            <strong class="numeric">${amount(row.cost, 'cost')}</strong><span class="quiet numeric">${amount(row.usage, 'usage', UNITS[row.kind])}</span></div>`).join('')}</div>`
+            <strong class="numeric">${amount(row.cost, 'cost')}</strong><span class="quiet numeric">${amount(row.usage, 'usage', row.unit)}</span></div>`).join('')}</div>`
           : `<p class="quiet">${words.noBill}</p>`}</div>`;
       const table = rows.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind));
       const rowHTML = row => `<tr><td>${date(row.month)}</td><td>${words[row.kind]}</td>
-        <td class="align">${amount(row.usage, 'usage', UNITS[row.kind])}</td><td class="align">${amount(row.cost,'cost')}</td></tr>`;
+        <td class="align">${amount(row.usage, 'usage', row.unit)}</td><td class="align">${amount(row.cost,'cost')}</td></tr>`;
       content = `<div class="top"><section class="recent card" aria-labelledby="recent-title"><h2 id="recent-title">${words.recent}</h2>
         ${recent.length ? `<ul>${recent.map(row => `<li><div><span class="cat"><span class="pict ${row.kind}">${icon(row.kind)}</span>${words[row.kind]}</span>
           <span class="quiet date">${date(row.month)}</span></div><strong class="numeric cost">${amount(row.cost,'cost')}</strong></li>`).join('')}</ul>`
@@ -407,9 +416,11 @@ class EnergyLedgerPanel extends HTMLElement {
         <div class="metric-grid section" aria-label="${words.group}">${cards}</div>
         <section class="section" aria-labelledby="period-title">
           <div class="filters">${segments(THEMES,this.category,'category',words.group)}
-            ${this.category === 'all' ? '' : segments(['cost','usage'],this.metric,'metric',words.metric)}</div>
+            ${this.category === 'all' ? '' : segments(['cost','usage'],this.metric,'metric',words.metric)}
+            ${this.category === 'gas' && this.metric === 'usage' && gasUnits.length > 1 ?
+              segments(gasUnits, chartUnit, 'unit', words.unit) : ''}</div>
           <div class="card chart-card"><div class="heading"><h2 id="period-title">${words.period}</h2>
-            <span class="quiet">${this.metric === 'cost' ? data.currency : UNITS[this.category]}</span></div>
+            <span class="quiet">${this.metric === 'cost' ? data.currency : chartUnit}</span></div>
             ${rows.length ? `<div class="chart-scale numeric" aria-hidden="true">${peakLabel}</div><div class="chart" role="group" aria-label="${words.period}">${points}</div>${readout}` :
               `<div class="empty"><p class="quiet">${words.noBill}</p></div>`}</div></section>
         ${rows.length ? `<details class="section card detail" ${wasOpen ? 'open' : ''}><summary data-key="details">${words.details}${icon('chev')}</summary>

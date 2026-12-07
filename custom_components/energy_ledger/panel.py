@@ -10,9 +10,10 @@ from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .ledger import row_unit
 
 PANEL_PATH = "energy-ledger"
-ASSET_URL = "/energy_ledger_assets/0.5.0/energy-ledger-panel.js"
+ASSET_URL = "/energy_ledger_assets/0.5.1/energy-ledger-panel.js"
 PANEL_KEY = f"{DOMAIN}_panel_registered"
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,7 +71,8 @@ def dashboard_data(manager, now, requested_year=None):
         "year": year,
         "current_month": local_now.strftime("%Y-%m"),
         "records": [
-            {key: row[key] for key in ("kind", "month", "consumption", "cost")}
+            {**{key: row[key] for key in ("kind", "month", "consumption", "cost")},
+             "unit": row_unit(row)}
             for row in active if int(row["month"][:4]) == year
         ],
     }
@@ -78,7 +80,7 @@ def dashboard_data(manager, now, requested_year=None):
 
 @websocket_api.require_admin
 @websocket_api.websocket_command({
-    vol.Required("type"): "energy_ledger/dashboard",
+    vol.Required("type"): "energy_ledger/dashboard_v2",
     vol.Optional("year"): vol.All(int, vol.Range(min=1, max=9999)),
 })
 @callback

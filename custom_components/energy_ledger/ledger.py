@@ -6,6 +6,8 @@ from io import StringIO
 import re
 
 KINDS = {"electricity": "kWh", "gas": "m³", "water": "m³"}
+GAS_ENERGY_UNIT = "kWh"
+GAS_ENERGY_METRIC = "consumption_kwh"
 MAX_MONTHS = 120
 MAX_IMPORT_RECORDS = MAX_MONTHS * len(KINDS)
 MAX_STORED_RECORDS = 10_000
@@ -27,9 +29,9 @@ def parse_import(text, now, tz):
             if len(fields) != 5 or len(rows) >= MAX_IMPORT_RECORDS:
                 raise ValueError("invalid_import")
             kind, month, unit, consumption, cost = (f.strip() for f in fields)
-            if kind not in KINDS or unit.replace("m3", "m³") != KINDS[kind]:
+            if kind not in KINDS:
                 raise ValueError("invalid_unit")
-            row = validate_record(dict(kind=kind, month=month,
+            row = validate_record(dict(kind=kind, month=month, unit=unit,
                                        consumption=consumption, cost=cost), now, tz)
             key = (kind, month)
             if key in seen:
@@ -80,6 +82,20 @@ def amount(value):
     return result
 
 
+def row_unit(row):
+    """Default historical rows to their originally required unit, never convert."""
+    return row.get("unit", KINDS[row["kind"]])
+
+
+def normalize_unit(kind, unit):
+    if unit == "m3":
+        unit = "m³"
+    if not isinstance(unit, str) or (unit != KINDS[kind] and
+            (kind, unit) != ("gas", GAS_ENERGY_UNIT)):
+        raise ValueError("invalid_unit")
+    return unit
+
+
 def _record(data):
     """Normalize one untrusted record without applying the entry-date window."""
     if not isinstance(data, dict):
@@ -89,7 +105,7 @@ def _record(data):
             not isinstance(month, str) or
             not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month) or month[:4] == "0000"):
         raise ValueError("invalid_period")
-    return {"kind": kind, "month": month,
+    return {"kind": kind, "month": month, "unit": normalize_unit(kind, row_unit(data)),
             "consumption": str(amount(data.get("consumption"))),
             "cost": str(amount(data.get("cost"))), "deleted": False}
 
@@ -121,13 +137,15 @@ def validate_timezone(now, tz):
             raise ValueError("unsupported_timezone")
 
 
-def validate_stored_records(records):
+def validate_stored_records(records, *, require_units=False):
     """Validate persisted rows without expiring legitimate historical bills."""
     if not isinstance(records, list) or len(records) > MAX_STORED_RECORDS:
         raise ValueError("invalid_storage")
     result = []
     seen = set()
     for data in records:
+        if require_units and (not isinstance(data, dict) or "unit" not in data):
+            raise ValueError("invalid_storage")
         row = _record(data)
         key = (row["kind"], row["month"])
         if key in seen:
@@ -148,16 +166,19 @@ def migrate_storage_data(old_major_version, old_minor_version, data):
     The Store wrapper owns the version envelope. Keep migrations explicit so a
     future release cannot silently reinterpret or discard persisted records.
     """
-    if (old_major_version, old_minor_version) not in ((1, 1), (1, 2)):
+    if (old_major_version, old_minor_version) not in ((1, 1), (1, 2), (1, 3)):
         raise ValueError("unsupported_storage_version")
-    return validate_storage_data(data)
+    migrated = validate_storage_data(data)
+    if any(row["unit"] != KINDS[row["kind"]] for row in migrated["records"]):
+        raise ValueError("invalid_storage")
+    return migrated
 
 
-def validate_storage_data(data):
+def validate_storage_data(data, *, require_units=False):
     """Validate the entire known payload before a migration or read can proceed."""
     if not isinstance(data, dict) or "records" not in data:
         raise ValueError("invalid_storage")
-    migrated = {"records": validate_stored_records(data["records"])}
+    migrated = {"records": validate_stored_records(data["records"], require_units=require_units)}
     projection_version = data.get("projection_version")
     if isinstance(projection_version, int) and not isinstance(projection_version, bool):
         migrated["projection_version"] = projection_version
@@ -170,7 +191,7 @@ def record_versions(records, keys):
     for row in records:
         key = (row["kind"], row["month"])
         if key in requested:
-            requested[key] = (row["consumption"], row["cost"], row["deleted"])
+            requested[key] = (row_unit(row), row["consumption"], row["cost"], row["deleted"])
     return requested
 
 
@@ -197,31 +218,33 @@ def remove(records, kind, month):
     return upsert(records, {**match, "consumption": "0", "cost": "0", "deleted": True})
 
 
-def statistics(records, kind, tz, now):
-    """Build sparse cumulative hourly data; allocate bill to month start.
-
-    This is monthly bill accounting, NOT a daily measured consumption estimate.
-    Missing bills remain missing in the ledger; they do not prove zero usage.
-    """
-    selected = [r for r in records if r["kind"] == kind]
-    if not selected:
-        return [], []
-    events = {}
-    for row in selected:
-        at = datetime.fromisoformat(row["month"] + "-01").replace(tzinfo=tz)
-        at = at.astimezone(timezone.utc)
-        events[at] = (amount(row["consumption"]), amount(row["cost"]))
+def _cumulative(events, end):
+    """Extend a non-empty source series through the latest complete hour."""
+    if not events:
+        return []
     first = min(events) - timedelta(hours=1)
-    end = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
     points = [first, *(at for at in sorted(events) if at <= end)]
     if end > points[-1]:
         points.append(end)
-    usage, costs = [], []
-    total_usage = total_cost = Decimal(0)
+    values = []
+    total = Decimal(0)
     for cursor in points:
-        increment, price = events.get(cursor, (Decimal(0), Decimal(0)))
-        total_usage += increment
-        total_cost += price
-        usage.append({"start": cursor, "state": float(total_usage), "sum": float(total_usage)})
-        costs.append({"start": cursor, "state": float(total_cost), "sum": float(total_cost)})
-    return usage, costs
+        total += events.get(cursor, 0)
+        values.append({"start": cursor, "state": float(total), "sum": float(total)})
+    return values
+
+
+def statistics(records, kind, tz, now, *, unit=None):
+    """Build sparse registries: usage for one unit, costs for all bills of kind."""
+    unit = KINDS[kind] if unit is None else normalize_unit(kind, unit)
+    usage, costs = {}, {}
+    for row in records:
+        if row["kind"] != kind:
+            continue
+        at = datetime.fromisoformat(row["month"] + "-01").replace(tzinfo=tz)
+        at = at.astimezone(timezone.utc)
+        if row_unit(row) == unit:
+            usage[at] = amount(row["consumption"])
+        costs[at] = amount(row["cost"])
+    end = now.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    return _cumulative(usage, end), _cumulative(costs, end)

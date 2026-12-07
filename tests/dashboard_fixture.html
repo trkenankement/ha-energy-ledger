@@ -13,14 +13,15 @@ const output = document.querySelector('#test-result');
 const panel = document.querySelector('energy-ledger-panel');
 const root = panel.shadowRoot;
 const auth = {user: {id:'fixture', is_admin:true}, language:'tr', themes:{darkMode:true}};
-const read = (kind, month, consumption, cost) => ({kind, month, consumption, cost});
+const read = (kind, month, consumption, cost, unit = kind === 'electricity' ? 'kWh' : 'm³') =>
+  ({kind, month, consumption, cost, unit});
 const data = {
   currency:'TRY', years:[2026, 2025], year:2026, current_month:'2026-12',
   records:[
     read('electricity','2026-04','160.4','740.50'),
     read('gas','2026-04','0','0'),
     read('water','2026-09','13','400.75'),
-    read('gas','2026-12','280','600.25'),
+    read('gas','2026-12','280','600.25','kWh'),
     read('electricity','2026-12','200','810.40'),
     read('water','2026-12','29','530.10'),
   ],
@@ -51,7 +52,12 @@ try {
   button('[data-key=category-gas]').click();
   expect(root.activeElement?.dataset.key === 'category-gas', 'Keyboard focus remains on filter');
   button('[data-key=metric-usage]').click();
+  expect(button('.card.gas').textContent.includes('0 m³ · 280 kWh'), 'No mixed-unit gas total');
   expect(button('[data-month="2026-04"]').getAttribute('aria-label').includes('0 m³'), 'Billed zero is distinct');
+  expect(button('[data-month="2026-12"]').getAttribute('aria-label').includes('Kayıt yok'), 'Volume chart excludes energy');
+  button('[data-unit=kWh]').click();
+  expect(button('[data-month="2026-12"]').getAttribute('aria-label').includes('280 kWh'), 'Energy chart shows kWh only');
+  expect(button('[data-month="2026-04"]').getAttribute('aria-label').includes('Kayıt yok'), 'Energy chart excludes volume');
   expect(button('[data-month="2026-01"]').getAttribute('aria-label').includes('Kayıt yok'), 'Missing is not zero');
   button('[data-month="2026-01"]').click();
   expect(button('.readout').textContent.includes('Kayıt yok'), 'Monthly keyboard buttons update exact readout');

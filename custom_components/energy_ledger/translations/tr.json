@@ -4,7 +4,8 @@
     "resource": {
       "options": {
         "electricity": "Elektrik (kWh)",
-        "gas": "Doğalgaz (m³)",
+        "gas": "Doğal gaz (m³)",
+        "gas_kwh": "Doğal gaz (kWh)",
         "water": "Su (m³)"
       }
     }
@@ -38,7 +39,7 @@
       },
       "record": {
         "title": "Fatura ekle / düzelt",
-        "description": "1. Kaynağı seçin.\n2. Muhasebe ayını YYYY-MM olarak girin; ödeme ayını otomatik olarak kullanmayın.\n3. Tüketimi (elektrik: kWh; gaz/su: m³) ve toplam tutarı seçtiğiniz para biriminde yazın. Ondalık virgül veya nokta kullanabilirsiniz; binlik ayırıcı kullanmayın.\n\nSonraki adımda inceleyip onaylayacaksınız. Aylık fatura gerçek günlük ölçüm sağlamaz.",
+        "description": "1. Kaynağı seçin.\n2. Muhasebe ayını YYYY-MM olarak girin; ödeme ayını otomatik olarak kullanmayın.\n3. Tüketimi (elektrik: kWh; gaz: faturadaki m³ veya kWh; su: m³) ve toplam tutarı seçtiğiniz para biriminde yazın. Ondalık virgül veya nokta kullanabilirsiniz; binlik ayırıcı kullanmayın.\n\nSonraki adımda inceleyip onaylayacaksınız. Aylık fatura gerçek günlük ölçüm sağlamaz.",
         "data": {
           "kind": "Kaynak",
           "month": "Muhasebe ayı (YYYY-MM)",
@@ -62,7 +63,7 @@
       },
       "import": {
         "title": "Toplu fatura aktarımı",
-        "description": "Noktalı virgülle ayrılmış kayıtları yapıştırın. İlk satır: kind;month;unit;consumption;cost\nKaynak: electricity, gas veya water. Ay: YYYY-MM. Birim: elektrik kWh, gaz/su m3. Tutar seçili para birimindedir. Örnek:\n\nkind;month;unit;consumption;cost\ngas;2026-01;m3;12,5;240\n\nSonraki adımda tüm kayıtları inceleyip onaylayacaksınız. Aynı kaynak/ay iki kez bulunamaz.",
+        "description": "Noktalı virgülle ayrılmış kayıtları yapıştırın. İlk satır: kind;month;unit;consumption;cost\nKaynak: electricity, gas veya water. Ay: YYYY-MM. Birim: elektrik kWh, gaz m3 veya kWh, su m3. Tutar seçili para birimindedir. Örnek:\n\nkind;month;unit;consumption;cost\ngas;2026-01;m3;12,5;240\n\nSonraki adımda tüm kayıtları inceleyip onaylayacaksınız. Aynı kaynak/ay iki kez bulunamaz.",
         "data": {
           "bills": "Fatura kayıtları"
         }
@@ -77,7 +78,7 @@
       "invalid_period": "YYYY-MM biçiminde, gelecekte olmayan ve son 120 ay içindeki bir ay girin.",
       "unsupported_timezone": "Saat diliminin tam saat UTC ofseti kullanması gerekir.",
       "invalid_import": "Başlığı ve beş sütunu kontrol edin. En fazla 360 kayıt ve 65.536 karakter kabul edilir; hiçbir satır kaydedilmedi.",
-      "invalid_unit": "Birim eşleşmiyor: elektrik kWh; doğalgaz ve su m3/m³ olmalıdır.",
+      "invalid_unit": "Birim eşleşmiyor: elektrik kWh; doğal gaz m3/m³ veya kWh; su m3/m³ olmalıdır.",
       "duplicate_record": "Aynı kaynak ve ay birden fazla satırda bulunuyor; tek bir satır bırakın.",
       "ledger_full": "Yerel kayıt defterinin güvenlik sınırına ulaşıldı; hiçbir kayıt kaydedilmedi.",
       "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",

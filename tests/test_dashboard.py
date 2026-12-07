@@ -57,6 +57,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             currency="TRY", tz=ZoneInfo("Europe/Istanbul"), records=[
                 bill("gas", "2024-12"), bill("water", "2026-11"),
                 bill("electricity", "2026-12"), bill("water", "2026-10", deleted=True),
+                bill("gas", "2026-12") | {"unit": "kWh"},
             ],
         )
         self.hass = SimpleNamespace(
@@ -64,6 +65,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             http=SimpleNamespace(async_register_static_paths=register_static),
             config=SimpleNamespace(language="tr"),
         )
+        ledger_spec = importlib.util.spec_from_file_location("dashboard_test.ledger", ROOT / "ledger.py")
+        ledger = importlib.util.module_from_spec(ledger_spec)
+        ledger_spec.loader.exec_module(ledger)
         mocks = {
             "homeassistant": ModuleType("homeassistant"),
             "homeassistant.components": SimpleNamespace(
@@ -82,6 +86,7 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
             "homeassistant.util": SimpleNamespace(dt=SimpleNamespace(utcnow=lambda: NOW)),
             "probatio": SimpleNamespace(Required=str, Optional=str, Range=lambda **kw: kw, All=tuple_wrap),
             "dashboard_test": ModuleType("dashboard_test"),
+            "dashboard_test.ledger": ledger,
             "dashboard_test.const": SimpleNamespace(DOMAIN="energy_ledger"),
         }
         with patch.dict(sys.modules, mocks):
@@ -95,8 +100,9 @@ class DashboardTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["year"], 2026)
         self.assertEqual(data["current_month"], "2027-01")
         self.assertEqual(data["records"], [
-            {"kind": "water", "month": "2026-11", "consumption": "15.00", "cost": "20"},
-            {"kind": "electricity", "month": "2026-12", "consumption": "15.00", "cost": "20"},
+            {"kind": "water", "month": "2026-11", "consumption": "15.00", "cost": "20", "unit": "m³"},
+            {"kind": "electricity", "month": "2026-12", "consumption": "15.00", "cost": "20", "unit": "kWh"},
+            {"kind": "gas", "month": "2026-12", "consumption": "15.00", "cost": "20", "unit": "kWh"},
         ])
         self.assertEqual(self.panel.dashboard_data(self.manager, NOW, 2024)["records"][0]["month"], "2024-12")
         self.assertEqual(self.panel.dashboard_data(self.manager, NOW, 2027)["records"], [])

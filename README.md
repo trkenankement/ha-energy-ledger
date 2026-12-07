@@ -6,19 +6,19 @@ Record monthly electricity, natural gas and water bills inside Home Assistant, t
 
 Open **Energy Ledger** in the Home Assistant sidebar to see recent bills, recorded annual totals, and month-by-month electricity, gas and water. Select a chart month for exact amounts or expand **Bill breakdown**. The panel is for administrators only; it does not replace the built-in Energy dashboard. The panel and its assets work locally with no CDN or cloud requests.
 
-This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.4.2 restricts the ledger file permissions and protects confirmations against concurrent bill edits. Its unit and isolated SQLite Recorder tests pass; this release has not been installed or accepted on a live Home Assistant system.
+This is a **custom integration**, not an official Home Assistant integration or Supervisor app. Version 0.5.1 supports gas bills in their original kWh or m³. Its unit and isolated SQLite Recorder tests pass; this release has not yet been verified on live Home Assistant.
 
 ## 1. What it records
 
 | Resource | Consumption unit | Cost |
 | --- | --- | --- |
 | Electricity | kWh | Selected currency |
-| Natural gas | m³ | Selected currency |
+| Natural gas | m³ or kWh, as billed | Selected currency |
 | Water | m³ | Selected currency |
 
-One record per resource and accounting month. Entering that same pair again replaces the previous bill instead of adding it twice. Six summary entities show recorded totals; historical consumption and cost are published as separate Recorder statistics.
+One record per resource and accounting month. Entering that same pair again replaces the previous bill instead of adding it twice. Summary entities show recorded totals by unit; historical consumption and cost are published as separate Recorder statistics.
 
-Only enter a quantity whose unit is confirmed on the bill. Gas billed in kWh is not automatically converted to m³. Missing bills do not establish zero consumption.
+Only enter a quantity whose unit is confirmed on the bill. Gas m³ and kWh are never converted or added together. A correction that changes the unit replaces the original bill and its cost. Missing bills do not establish zero consumption.
 
 ## 2. Install
 
@@ -26,7 +26,7 @@ Requirements: Home Assistant 2026.10 or newer, Recorder enabled, and a time zone
 
 Take a full Home Assistant backup first.
 
-An update keeps the stable `energy_ledger.<config-entry-id>` storage key. Version 0.4.2 validates the complete existing ledger, migrates Store `1.1` or `1.2` to `1.3`, and only then replaces the file atomically using Home Assistant’s private file mode. Bills do not need to be entered again. Do not remove and re-add the integration as an update method: replace the component files, restart HA, and verify the record count plus monthly/yearly totals. Keep the pre-update backup for rollback; an older integration may not understand a future storage schema.
+An update keeps the stable `energy_ledger.<config-entry-id>` storage key. Version 0.5.1 validates the complete ledger and migrates Store `1.1`, `1.2` or `1.3` to `2.1` using Home Assistant’s private, atomic file writes. Every old gas bill keeps its original m³ unit and amount. Bills do not need to be entered again. Do not remove and re-add the integration as an update method: replace the component files, restart HA, and verify the record count plus monthly/yearly totals. To roll back, restore the pre-update HA backup. Older integrations cannot read Store 2.1 and must not reinterpret any kWh records added since the upgrade.
 
 ### Manual installation
 
@@ -42,7 +42,7 @@ The repository is public, but is not in the default HACS catalogue. Use **HACS �
 ## 3. Add or correct a bill
 
 1. In the sidebar panel, choose **Manage bills**, then **Configure → Add / correct bill**.
-2. Select the resource and enter its accounting month as `YYYY-MM`, for example `2026-01`.
+2. Select the resource, including the billed unit for natural gas, and enter its accounting month as `YYYY-MM`, for example `2026-01`.
 3. Enter the month's consumption and total bill cost. A decimal point or comma is accepted; do not use thousands separators. Values must be between 0 and 1,000,000,000, with at most six decimal places.
 4. Review the new and previous values, then confirm. Closing the form before confirmation does not save the bill.
 
@@ -50,11 +50,11 @@ Use the consumption period, not automatically the payment or due-date month. A b
 
 To correct a bill, enter the same resource and month again. To remove one, choose **Delete bill**, select the record and confirm. Only Energy Ledger statistics are recalculated; other integrations' history is not changed. A zero-valued deletion marker remains in local storage so old statistics can be overwritten. This is not secure erasure from Recorder history or backups.
 
-Changed bills are saved first, then the six owned statistics are cleared and rebuilt from the complete ledger. This removes stale hourly totals and former baseline points. An interrupted rebuild remains marked as pending in storage and is retried after startup or at the next hourly refresh. A repeated, identical bill does not trigger a rebuild.
+Changed bills are saved first, then the integration’s owned statistics are cleared and rebuilt from the complete ledger. This removes stale hourly totals and former baseline points. An interrupted rebuild remains marked as pending in storage and is retried after startup or at the next hourly refresh. A repeated, identical bill does not trigger a rebuild.
 
 ### Import several bills
 
-Choose **Import bills** in Configure and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, or `gas`/`water` with `m3` (also accepts `m³`). Costs use the currency selected at setup. Decimal commas are accepted.
+Choose **Import bills** in Configure and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, `gas` with `kWh` or `m3`/`m³`, and `water` with `m3`/`m³`. Costs use the currency selected at setup. Decimal commas are accepted.
 
 Review every row before confirming. All rows are validated before saving; duplicate resource/month pairs within one import are rejected. An existing resource/month is replaced, while months omitted from the import are preserved. At most 360 rows and 65,536 characters are accepted. Recorder publishing follows the local save; this is not an atomic database transaction and interrupted publishing is rebuilt on startup.
 
@@ -65,10 +65,11 @@ After saving a bill, let Recorder process its queue. Open **Settings → Dashboa
 | Resource | Consumption statistic | Cost statistic |
 | --- | --- | --- |
 | Electricity | `energy_ledger:electricity_consumption` | `energy_ledger:electricity_cost` |
-| Natural gas | `energy_ledger:gas_consumption` | `energy_ledger:gas_cost` |
+| Natural gas (m³) | `energy_ledger:gas_consumption` | `energy_ledger:gas_cost` |
+| Natural gas (kWh) | `energy_ledger:gas_consumption_kwh` | `energy_ledger:gas_cost` |
 | Water | `energy_ledger:water_consumption` | `energy_ledger:water_cost` |
 
-Use the corresponding total-cost statistic when configuring cost tracking. These are external statistics, not the six summary sensor entities. If no bill has been saved for a resource, its statistics may not yet be offered.
+For natural gas, the built-in Energy dashboard uses one unit class at a time: choose the gas statistic matching your bills and attach the shared gas cost once. The Energy Ledger panel can show both units separately when a year contains mixed bills. Select these external statistics, not the summary sensor entities. A unit’s consumption statistic may not appear until a bill using it has been saved.
 
 **Choose monthly or yearly views.** A whole monthly bill is allocated to the selected month's first hour. Daily/hourly graphs therefore show an accounting spike, not measured daily usage. No invented daily breakdown is generated.
 

@@ -6,19 +6,19 @@ Elektrik, doğalgaz ve su faturalarının aylık tüketimini ve tutarını Home 
 
 Home Assistant yan menüsündeki **Enerji Takip** panelinde son faturalar, seçili yıla ait toplamlar ve elektrik, doğal gaz ve su için aylık grafik yer alır. Tutarları görmek için bir ay seçin; tüm kayıtlar **Fatura dökümü** altında. Panel yalnız yöneticilere açıktır. Home Assistant'ın kendi Enerji ekranı değişmez; panel ve dosyaları internete çıkmadan çalışır.
 
-Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.4.2, önceki fatura değerlerinin güncelliğini onay sırasında denetler ve fatura dosyasını daha kısıtlı izinlerle saklar. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm canlı Home Assistant sistemine kurulup kabul edilmemiştir.
+Bu bir **özel entegrasyondur**; resmi Home Assistant entegrasyonu veya Supervisor uygulaması değildir. 0.5.1, doğal gaz faturalarını kendi kWh veya m³ birimleriyle saklar. Birim testleri ve izole SQLite Recorder testleri geçmiştir; bu sürüm henüz canlı Home Assistant üzerinde doğrulanmadı.
 
 ## 1. Neleri kaydeder?
 
 | Kaynak | Tüketim birimi | Maliyet |
 | --- | --- | --- |
 | Elektrik | kWh | Seçilen para birimi |
-| Doğalgaz | m³ | Seçilen para birimi |
+| Doğal gaz | Faturadaki m³ veya kWh | Seçilen para birimi |
 | Su | m³ | Seçilen para birimi |
 
-Her kaynak ve muhasebe ayı için tek kayıt tutulur. Aynı ayı tekrar girmek eski kaydı değiştirir; iki kez toplamaz. Altı özet varlık kaydedilmiş toplamları gösterir; geçmiş tüketim ve maliyet ayrıca Recorder istatistiklerine yazılır.
+Her kaynak ve muhasebe ayı için tek kayıt tutulur. Aynı ayı tekrar girmek eski kaydı değiştirir; iki kez toplamaz. Özet varlıklar kaydedilmiş toplamları birime göre gösterir; geçmiş tüketim ve maliyet ayrıca Recorder istatistiklerine yazılır.
 
-Faturada birimini doğruladığınız tüketimi girin. kWh olarak faturalanan gaz otomatik olarak m³'e çevrilmez. Eksik fatura, sıfır tüketim demek değildir.
+Faturada birimini doğruladığınız tüketimi girin. Doğal gazın m³ ve kWh değerleri dönüştürülmez veya toplanmaz. Birim düzeltmesi eski faturanın ve maliyetinin yerini alır. Eksik fatura, sıfır tüketim demek değildir.
 
 ## 2. Kurulum
 
@@ -26,7 +26,7 @@ HA 2026.10 veya üzeri, etkin Recorder ve tam saat UTC ofsetli saat dilimi gerek
 
 Önce tam HA yedeği alın.
 
-Güncellemede kararlı `energy_ledger.<config-entry-id>` saklama anahtarı korunur. 0.4.2 mevcut defterin tamamını doğrular, Store `1.1` veya `1.2` verisini `1.3` biçimine taşır ve kısıtlı dosya izinleriyle atomik olarak yeniden yazar. Faturaların yeniden girilmesi gerekmez. Güncelleme için entegrasyonu kaldırıp tekrar eklemeyin: bileşen dosyalarını değiştirin, HA'yı yeniden başlatın, kayıt sayısı ile aylık/yıllık toplamları doğrulayın. Geri dönüş için güncelleme öncesi yedeği saklayın; eski entegrasyon gelecekteki bir saklama şemasını anlayamayabilir.
+Güncellemede kararlı `energy_ledger.<config-entry-id>` saklama anahtarı korunur. 0.5.1 mevcut defterin tamamını doğrular, Store `1.1`, `1.2` veya `1.3` verisini `2.1` biçimine taşır ve kısıtlı dosya izinleriyle atomik olarak yeniden yazar. Eski doğal gaz faturalarının m³ birimi ve miktarı korunur. Faturaların yeniden girilmesi gerekmez. Güncelleme için entegrasyonu kaldırıp tekrar eklemeyin: bileşen dosyalarını değiştirin, HA'yı yeniden başlatın, kayıt sayısı ile aylık/yıllık toplamları doğrulayın. Geri dönüş için güncelleme öncesi HA yedeğini geri yükleyin. Eski entegrasyon Store 2.1 dosyasını okuyamaz; yeni kWh faturaları eski sürümde m³ olarak açılmamalıdır.
 
 ### Manuel kurulum
 
@@ -42,7 +42,7 @@ Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yo
 ## 3. Fatura ekleme ve düzeltme
 
 1. Yan menüdeki **Enerji Takip → Fatura yönetimi → Yapılandır → Fatura ekle / düzelt** yolunu izleyin.
-2. Kaynağı ve muhasebe ayını `YYYY-MM` biçiminde girin: örneğin `2026-01`.
+2. Kaynağı (doğal gaz için faturadaki birimi) ve muhasebe ayını `YYYY-MM` biçiminde girin: örneğin `2026-01`.
 3. Aylık tüketim ve toplam fatura tutarını yazın. Ondalık virgül veya nokta kullanılabilir; binlik ayırıcı kullanmayın. Değerler 0–1.000.000.000 arasında, en fazla altı ondalık basamaklı olmalıdır.
 4. Yeni/eski değerleri inceleyip onaylayın. Onaylamadan formu kapatmak kaydetmez.
 
@@ -50,11 +50,11 @@ Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yo
 
 Düzeltmek için aynı kaynağı ve ayı tekrar girin. Silmek için **Fatura sil** menüsünden kaydı seçip onaylayın. Yalnız Energy Ledger istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değiştirilmez. Eski istatistikleri sıfırlamak için yerelde sıfır değerli silme işareti tutulur. Bu işlem Recorder geçmişi veya yedeklerden güvenli veri imhası değildir.
 
-Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun altı istatistiği temizlenip tüm defterden yeniden oluşturulur. Böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Yarım kalan işlem depoda bekliyor olarak işaretlenir; açılıştan sonra veya sonraki saatlik kontrolde yeniden denenir. Aynı faturanın değişmeden tekrar girilmesi yeniden oluşturmayı tetiklemez.
+Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun kendi istatistikleri temizlenip tüm defterden yeniden oluşturulur. Böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Yarım kalan işlem depoda bekliyor olarak işaretlenir; açılıştan sonra veya sonraki saatlik kontrolde yeniden denenir. Aynı faturanın değişmeden tekrar girilmesi yeniden oluşturmayı tetiklemez.
 
 ### Birden fazla faturayı aktarma
 
-Yapılandır menüsünden **Toplu fatura aktar** seçip noktalı virgülle ayrılmış satırları yapıştırın. Başlık tam olarak `kind;month;unit;consumption;cost` olmalıdır. `electricity` için `kWh`, `gas`/`water` için `m3` (veya `m³`) kullanın. Tutarlar kurulumda seçilen para birimindedir. Ondalık virgül kabul edilir.
+Yapılandır menüsünden **Toplu fatura aktar** seçip noktalı virgülle ayrılmış satırları yapıştırın. Başlık tam olarak `kind;month;unit;consumption;cost` olmalıdır. `electricity` için `kWh`, `gas` için faturadaki `kWh` veya `m3`/`m³`, `water` için `m3`/`m³` kullanın. Tutarlar kurulumda seçilen para birimindedir. Ondalık virgül kabul edilir.
 
 Onaylamadan önce her satırı inceleyin. Bütün satırlar kayıttan önce doğrulanır; aynı aktarımda tekrarlanan kaynak/ay reddedilir. Mevcut kaynak/ay değiştirilir; aktarımda olmayan aylar korunur. En fazla 360 satır ve 65.536 karakter kabul edilir. Recorder yayını yerel kayıttan sonra yapılır; bu atomik bir veritabanı işlemi değildir ve kesilen yayın açılışta yeniden oluşturulur.
 
@@ -65,10 +65,11 @@ Faturayı kaydettikten sonra Recorder kuyruğunun işlenmesini bekleyin. **Ayarl
 | Kaynak | Tüketim istatistiği | Maliyet istatistiği |
 | --- | --- | --- |
 | Elektrik | `energy_ledger:electricity_consumption` | `energy_ledger:electricity_cost` |
-| Doğalgaz | `energy_ledger:gas_consumption` | `energy_ledger:gas_cost` |
+| Doğal gaz (m³) | `energy_ledger:gas_consumption` | `energy_ledger:gas_cost` |
+| Doğal gaz (kWh) | `energy_ledger:gas_consumption_kwh` | `energy_ledger:gas_cost` |
 | Su | `energy_ledger:water_consumption` | `energy_ledger:water_cost` |
 
-Maliyet takibinde ilgili toplam maliyet istatistiğini kullanın. Bunlar dış istatistiklerdir; altı özet sensörden farklıdır. Kaynak için henüz fatura kaydedilmediyse seçim listesinde görünmeyebilir.
+Yerleşik Enerji ekranı doğal gaz için aynı anda tek birim türü kullanır. Faturalarınıza uyan gaz istatistiğini seçin ve ortak gaz maliyetini yalnız bir kez bağlayın. Hem m³ hem kWh kaydı varsa Enerji Takip panelinden ikisini ayrı ayrı görebilirsiniz. Özet sensörleri değil, yukarıdaki dış istatistikleri seçin. Birimde henüz fatura kaydedilmediyse tüketim istatistiği seçim listesinde görünmeyebilir.
 
 **Aylık veya yıllık görünümü kullanın.** Aylık tüketimin/tutarın tamamı seçilen ayın ilk saatine yazılır. Günlük/saatlik grafikte görülen sıçrama gerçek günlük kullanım değil, muhasebe kaydıdır. Hayali günlük dağılım oluşturulmaz.
 

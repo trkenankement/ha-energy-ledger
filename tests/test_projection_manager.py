@@ -7,6 +7,7 @@ live Home Assistant acceptance or importing optional HA runtime dependencies.
 import ast
 import asyncio
 from copy import deepcopy
+from functools import partial
 from datetime import datetime, timedelta
 import importlib.util
 from pathlib import Path
@@ -116,7 +117,7 @@ def manager_class(hass):
     source = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
     classes = ast.Module(body=[node for node in source.body if isinstance(node, ast.ClassDef)], type_ignores=[])
     namespace = {
-        "asyncio": asyncio, "deepcopy": deepcopy, "ZoneInfo": ZoneInfo,
+        "asyncio": asyncio, "deepcopy": deepcopy, "partial": partial, "ZoneInfo": ZoneInfo,
         "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
         "get_instance": lambda _hass: hass.recorder,
         "async_add_external_statistics": hass.recorder.import_statistics,
@@ -200,7 +201,39 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.assert_months(200, 100)
         self.assertEqual(self.hass.recorder.db.execute("SELECT total FROM stats WHERE id='other:usage'").fetchone()[0], 987)
         expected = {f"energy_ledger:{kind}_{metric}" for kind in ledger.KINDS for metric in ("consumption", "cost")}
+        expected.add("energy_ledger:gas_consumption_kwh")
         self.assertTrue(all(names == expected for names in self.hass.recorder.clears))
+
+    async def test_mixed_gas_units_publish_separate_series_and_one_cost(self):
+        recorder = self.hass.recorder
+        await self.save("2026-01", 11, 90)
+        self.hass.now = datetime(2026, 2, 17, 12, tzinfo=TZ)
+        row = {"kind": "gas", "month": "2026-02", "unit": "kWh", "consumption": "125", "cost": "500"}
+        await self.manager.save_records([row])
+        self.assertEqual(recorder.monthly("consumption", "2026-01"), 11)
+        self.assertEqual(recorder.monthly("consumption", "2026-02"), 0)
+        self.assertEqual(recorder.monthly("consumption_kwh", "2026-01"), 0)
+        self.assertEqual(recorder.monthly("consumption_kwh", "2026-02"), 125)
+        self.assertEqual(recorder.monthly("cost", "2026-01"), 90)
+        self.assertEqual(recorder.monthly("cost", "2026-02"), 500)
+        self.hass.now += timedelta(hours=1)
+        await self.manager.refresh(None)
+        self.assertTrue(all(len(points) == 1 for _, points in recorder.pending))
+        recorder.flush()
+        await self.manager.save_record(row | {"unit": "m³", "consumption": "10", "cost": "499"})
+        self.assertEqual(len(self.manager.records), 2)
+        self.assertEqual(recorder.monthly("consumption", "2026-02"), 10)
+        self.assertEqual(recorder.monthly("cost", "2026-02"), 499)
+        self.assertIsNone(recorder.db.execute("SELECT 1 FROM stats WHERE id=?",
+                                            ("energy_ledger:gas_consumption_kwh",)).fetchone())
+
+    async def test_gas_unit_change_invalidates_confirmation_even_if_values_match(self):
+        await self.save("2026-01", 12, 120)
+        reviewed = ledger.record_versions(self.manager.records, [("gas", "2026-01")])
+        row = {"kind": "gas", "month": "2026-01", "consumption": "12", "cost": "120"}
+        await self.manager.save_record(row | {"unit": "kWh"})
+        with self.assertRaisesRegex(ValueError, "record_changed"):
+            await self.manager.save_record(row, reviewed=reviewed)
 
     async def test_delete_rebuilds_consumption_and_cost(self):
         await self.seed_two_months_with_old_hourly_tails()
