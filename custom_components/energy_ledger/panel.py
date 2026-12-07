@@ -13,7 +13,7 @@ from .const import DOMAIN
 from .ledger import row_unit
 
 PANEL_PATH = "energy-ledger"
-ASSET_URL = "/energy_ledger_assets/0.5.1/energy-ledger-panel.js"
+ASSET_URL = "/energy_ledger_assets/0.5.1-home.1/energy-ledger-panel.js"
 PANEL_KEY = f"{DOMAIN}_panel_registered"
 _LOGGER = logging.getLogger(__name__)
 
