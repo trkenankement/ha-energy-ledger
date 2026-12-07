@@ -1,5 +1,7 @@
 /* Energy Ledger · Home Assistant local panel. No third-party assets or storage. */
 const TYPE = 'energy_ledger/dashboard_v2';
+const BILL = 'energy_ledger/bill_v1';
+const BILL_DECIMAL = /^[0-9]{1,10}(?:[.,][0-9]{1,6})?$/;
 const MANAGE = '/config/integrations/integration/energy_ledger';
 const KINDS = ['electricity', 'gas', 'water'];
 const UNITS = {electricity: 'kWh', gas: 'm³', water: 'm³'};
@@ -22,7 +24,8 @@ const icon = name => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none
 
 const COPY = {
   tr: {
-    title: 'Enerji Takip', manage: 'Fatura yönetimi', refresh: 'Yenile', year: 'Fatura yılı',
+    title: 'Enerji Takip', manage:'Gelişmiş yönetim', add:'Fatura ekle', edit:'Düzenle', review:'Önizle', save:'Kaydet', cancel:'Vazgeç', back:'Geri',
+    oldBill:'Mevcut kayıt', newBill:'Yeni kayıt', saved:'Fatura kaydedildi.', changed:'Kayıt değişti. Yeniden önizle.', invalid:'Dönemi, birimi ve sayıları kontrol et.', failed:'İşlem doğrulanamadı. Tekrar denemeden önce kaydı kontrol et.', refresh: 'Yenile', year: 'Fatura yılı',
     recent: 'Son faturalar', all: 'Özet', electricity: 'Elektrik', gas: 'Doğal Gaz', water: 'Su',
     total: 'Toplam fatura tutarı', yearBills: 'Kayıtlı faturalar', period: 'Aylık görünüm',
     cost: 'Tutar', usage: 'Tüketim', details: 'Fatura dökümü', month: 'Dönem',
@@ -31,7 +34,8 @@ const COPY = {
     tryAgain: 'Tekrar dene', group: 'Fatura türü', metric: 'Grafik ölçüsü', unit: 'Tüketim birimi', bills: 'fatura',
   },
   en: {
-    title: 'Energy Ledger', manage: 'Manage bills', refresh: 'Refresh', year: 'Billing year',
+    title: 'Energy Ledger', manage:'Advanced management', add:'Add bill', edit:'Edit', review:'Review', save:'Save', cancel:'Cancel', back:'Back',
+    oldBill:'Current bill', newBill:'New bill', saved:'Bill saved.', changed:'The bill changed. Review it again.', invalid:'Check the month, unit and amounts.', failed:'Could not verify the result. Check the ledger before retrying.', refresh: 'Refresh', year: 'Billing year',
     recent: 'Recent bills', all: 'Overview', electricity: 'Electricity', gas: 'Natural Gas', water: 'Water',
     total: 'Total billed', yearBills: 'Recorded bills', period: 'Monthly overview',
     cost: 'Cost', usage: 'Usage', details: 'Bill breakdown', month: 'Period',
@@ -71,7 +75,7 @@ function decode(raw) {
     return {kind: row.kind, month: row.month, unit: row.unit, cost, usage};
   });
   const years = [...new Set(raw.years.filter(validYear))].sort((a, b) => b - a);
-  return {year: raw.year, years, currency: raw.currency, records};
+  return {year: raw.year, years, currency: raw.currency, records, currentMonth: raw.current_month};
 }
 
 function sum(rows, metric) { return rows.reduce((total, row) => total + row[metric], 0n); }
@@ -262,6 +266,31 @@ a.action.primary:hover,:host([dark]) a.action.primary:hover { color:var(--sky); 
   .metric-grid .pict svg { width:16px; height:16px; }
 }
 
+[hidden] { display:none !important; }
+button.action.primary { color:#fff; background:#1457ab; border-color:#1457ab; }
+:host([dark]) button.action.primary { color:#152234; background:#a4caff; border-color:#a4caff; }
+button.action[data-add-bill] { color:var(--sky); background:var(--accent-tint); border-color:transparent; }
+.bill-footer { padding:16px 4px 0; text-align:right; font-size:.9rem; }
+.bill-edit { min-height:44px; color:var(--sky); padding-inline:5px; font-size:.85rem; }
+.bill-editor { color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:22px;
+  width:min(95vw,460px); max-height:90dvh; padding:20px; box-shadow:0 18px 60px #0005; }
+.bill-editor::backdrop { background:#0008; }
+.bill-editor h2 { margin-bottom:16px; }
+.bill-fields { display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr); gap:12px; border:0; margin:0; padding:0; min-inline-size:0; }
+.bill-fields label { display:grid; align-content:start; gap:4px; min-width:0; color:var(--muted); font-size:.9rem; font-weight:650; }
+.bill-fields input,.bill-fields select { width:100%; min-width:0; min-height:44px; border:1px solid var(--line);
+ background:var(--page); color:var(--text); border-radius:11px; font:inherit; font-size:16px; padding:8px; }
+.bill-cost { grid-column:1/-1; }
+.bill-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:14px; }
+.bill-error:not(:empty) { margin:10px 0; font-size:.9rem; color:var(--gas); }
+.bill-preview { padding:12px; background:var(--subtle); border-radius:12px; }
+.bill-preview dl { margin:0; }
+.bill-preview dt { font-size:.85rem; color:var(--muted); }
+.bill-preview dd { margin:3px 0 10px; overflow-wrap:anywhere; font-weight:650; }
+.bill-preview dd:last-child { margin-bottom:0; }
+.bill-notice:not(:empty) { position:fixed; z-index:5; bottom:12px; right:12px; max-width:calc(100vw - 24px);
+  padding:10px 14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); color:var(--text); }
+
 @media(forced-colors:active) {
   .column { background:CanvasText; forced-color-adjust:none; }
   .segment[aria-pressed=true],.point[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-2px; }
@@ -274,6 +303,15 @@ class EnergyLedgerPanel extends HTMLElement {
     this.attachShadow({mode: 'open'});
     this.shadowRoot.innerHTML = '<style>' + STYLE + '</style><main class="shell"></main>';
     this.main = this.shadowRoot.querySelector('main');
+    this.editor = document.createElement('dialog');
+    this.editor.className = 'bill-editor';
+    this.editor.setAttribute('aria-labelledby', 'bill-title');
+    this.notice = document.createElement('p');
+    this.notice.className = 'bill-notice';
+    this.notice.setAttribute('role', 'status');
+    this.shadowRoot.append(this.notice, this.editor);
+    this.editor.addEventListener('cancel', event => { if (this.editorBusy) event.preventDefault(); });
+    this.editor.addEventListener('close', () => { if (!this.editor.open) this.clearEditor(); });
     this.category = 'all';
     this.metric = 'cost';
     this.sequence = 0;
@@ -297,6 +335,8 @@ class EnergyLedgerPanel extends HTMLElement {
     const identityChanged = previous?.user?.id !== value?.user?.id
       || previous?.user?.is_admin !== value?.user?.is_admin || previous?.connection !== value?.connection;
     if (identityChanged) {
+      this.clearEditor();
+      this.notice.textContent = '';
       this.sequence++;
       this.data = undefined;
       this.month = undefined;
@@ -323,6 +363,8 @@ class EnergyLedgerPanel extends HTMLElement {
 
   disconnectedCallback() {
     window.removeEventListener('focus', this.onFocus);
+    this.clearEditor();
+    this.notice.textContent = '';
     this.prefersDark.removeEventListener('change', this.updateTheme);
     this.sequence++;
     this.data = undefined;
@@ -335,7 +377,7 @@ class EnergyLedgerPanel extends HTMLElement {
     return this._hass?.language?.toLowerCase().startsWith('tr') ? 'tr' : 'en';
   }
 
-  async load(year, quiet = false) {
+  async load(year, quiet = false, preferredMonth) {
     if (!this.isConnected || !this._hass?.user?.is_admin) return;
     const sequence = ++this.sequence;
     this.error = false;
@@ -347,6 +389,7 @@ class EnergyLedgerPanel extends HTMLElement {
       const result = decode(await this._hass.callWS(query));
       if (sequence !== this.sequence) return;
       this.data = result;
+      if (preferredMonth?.slice(0, 4) === String(result.year)) this.month = preferredMonth;
       if (this.month?.slice(0, 4) !== getMonth(result.year, 1).slice(0, 4)) this.month = undefined;
     } catch {
       if (sequence !== this.sequence) return;
@@ -366,6 +409,12 @@ class EnergyLedgerPanel extends HTMLElement {
     if (!button || !this._hass?.user?.is_admin) return;
     const {category, metric, month, refresh, unit} = button.dataset;
     if (refresh !== undefined) { this.load(this.data?.year); return; }
+    if (button.hasAttribute('data-add-bill')) { this.openEditor(); return; }
+    if (button.dataset.editKind) {
+      const row = this.data?.records.find(r => r.kind === button.dataset.editKind && r.month === button.dataset.editMonth);
+      if (row) this.openEditor(row);
+      return;
+    }
     if (THEMES.includes(category)) {
       this.category = category;
       if (category === 'all') this.metric = 'cost';
@@ -378,13 +427,115 @@ class EnergyLedgerPanel extends HTMLElement {
     this.render();
   }
 
+  clearEditor() {
+    this.billForm = undefined;
+    this.editorBusy = false;
+    if (this.editor.open) this.editor.close();
+    this.editor.replaceChildren();
+  }
+
+  openEditor(row) {
+    if (!this._hass?.user?.is_admin || !this.data || this.editor.open) return;
+    const w = COPY[this.language], d = this.data;
+    const kind = row?.kind || (KINDS.includes(this.category) ? this.category : 'electricity');
+    const month = row?.month || (String(d.year) === d.currentMonth.slice(0,4) ? d.currentMonth :
+      this.month || latestMonth(d.records) || getMonth(d.year, 1));
+    this.notice.textContent = '';
+    this.editor.innerHTML = `<form aria-busy="false"><h2 id="bill-title">${row ? w.edit : w.add}</h2>
+      <fieldset class="bill-fields"><label>${w.service}<select name="kind">
+        ${KINDS.map(k => `<option value="${k}">${w[k]}</option>`).join('')}</select></label>
+      <label>${w.month}<input name="month" type="month" required max="${d.currentMonth}" placeholder="YYYY-MM"></label>
+      <label>${w.usage}<input name="consumption" inputmode="decimal" maxlength="18" required placeholder="0,00"></label>
+      <label>${w.unit}<select name="unit"></select></label>
+      <label class="bill-cost">${w.cost} (${d.currency})<input name="cost" inputmode="decimal" maxlength="18" required placeholder="0,00"></label></fieldset>
+      <div class="bill-preview" hidden></div><p class="bill-error" role="alert"></p>
+      <div class="bill-actions"><button class="action" type="button" data-cancel>${w.cancel}</button>
+        <button class="action" type="button" data-back hidden>${w.back}</button>
+        <button class="action primary" type="submit">${w.review}</button></div></form>`;
+    const form = this.billForm = this.editor.querySelector('form');
+    const find = selector => form.querySelector(selector);
+    const input = name => form.elements.namedItem(name);
+    const fields = find('fieldset'), preview = find('.bill-preview'), note = find('[role=alert]');
+    const submit = find('[type=submit]'), cancel = find('[data-cancel]'), back = find('[data-back]');
+    const current = () => this.isConnected && this.editor.open && this.billForm === form && this._hass?.user?.is_admin;
+    const formatInput = value => (value / SCALE).toString() + '.' + (value % SCALE).toString().padStart(6,'0').replace(/0+$/,'').padEnd(1,'0');
+    const syncUnit = previous => {
+      const k = input('kind').value, units = k === 'gas' ? ['kWh','m³'] : [UNITS[k]];
+      input('unit').replaceChildren(...units.map(u => new Option(u, u)));
+      if (units.includes(previous)) input('unit').value = previous;
+    };
+    const format = new Intl.NumberFormat(this.language === 'tr' ? 'tr-TR' : 'en-US', {maximumFractionDigits:6});
+    const summary = bill => {
+      if (!bill || !KINDS.includes(bill.kind) || !validMonth(bill.month) ||
+          (bill.unit !== UNITS[bill.kind] && !(bill.kind === 'gas' && bill.unit === 'kWh'))) throw Error('Bill data');
+      const usage = readAmount(bill.consumption), cost = readAmount(bill.cost);
+      if (usage === null || cost === null) throw Error('Bill amount');
+      return [w[bill.kind], bill.month, format.format(Number(usage)/Number(SCALE)) + ' ' + bill.unit,
+        format.format(Number(cost)/Number(SCALE)) + ' ' + d.currency].join(' · ');
+    };
+    let review;
+    const resetReview = () => {
+      review = undefined; preview.hidden = true; preview.replaceChildren(); fields.hidden = false;
+      back.hidden = true; submit.textContent = w.review;
+    };
+    const busy = value => {
+      this.editorBusy = fields.disabled = submit.disabled = cancel.disabled = back.disabled = value;
+      form.setAttribute('aria-busy', String(value));
+    };
+    input('kind').value = kind;
+    input('month').value = month;
+    if (row) { input('consumption').value = formatInput(row.usage); input('cost').value = formatInput(row.cost); }
+    syncUnit(row?.unit);
+    input('kind').addEventListener('change', () => syncUnit());
+    cancel.addEventListener('click', () => this.clearEditor());
+    back.addEventListener('click', () => { resetReview(); note.textContent = ''; input('consumption').focus(); });
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!current() || this.editorBusy) return;
+      const bill = review?.bill || Object.fromEntries(['kind','month','unit','consumption','cost'].map(k => [k,input(k).value.trim()]));
+      if (!validMonth(bill.month) || bill.month > d.currentMonth || !BILL_DECIMAL.test(bill.consumption) || !BILL_DECIMAL.test(bill.cost)) {
+        note.textContent = w.invalid; return;
+      }
+      busy(true); note.textContent = '';
+      let focus;
+      try {
+        const result = await this._hass.callWS({type:BILL, ...bill, ...(review ? {review:review.token} : {})});
+        if (!current()) return;
+        if (review) {
+          if (result?.saved !== true || result.year !== Number(bill.month.slice(0,4))) throw Error('Save result');
+          this.clearEditor(); this.notice.textContent = w.saved;
+          await this.load(result.year, false, bill.month);
+          return;
+        }
+        if (!/^[a-f0-9]{64}$/.test(result?.review || '')) throw Error('Review result');
+        const dl = document.createElement('dl');
+        for (const [label,value] of [[w.oldBill,result.previous],[w.newBill,result.bill]]) {
+          if (!value && label === w.oldBill) continue;
+          const dt = document.createElement('dt'), dd = document.createElement('dd');
+          dt.textContent = label; dd.textContent = summary(value); dl.append(dt,dd);
+        }
+        preview.replaceChildren(dl); review = {bill,token:result.review};
+        preview.hidden = false; fields.hidden = true; back.hidden = false; submit.textContent = w.save;
+        focus = submit;
+      } catch (error) {
+        if (!current()) return;
+        resetReview();
+        note.textContent = error?.code === 'record_changed' ? w.changed :
+          ['invalid_amount','invalid_unit','invalid_period','invalid_format'].includes(error?.code) ? w.invalid : w.failed;
+        focus = input('consumption');
+      } finally { if (current()) { busy(false); focus?.focus(); } }
+    });
+    this.editor.showModal();
+    if (row) input('consumption').focus();
+  }
+
   render() {
     const wasOpen = this.main.querySelector('details')?.open;
     const focused = this.shadowRoot.activeElement?.dataset?.key;
     const words = COPY[this.language];
     const locale = this.language === 'tr' ? 'tr-TR' : 'en-US';
     const data = this.data;
-    const action = `<a class="action primary" href="${MANAGE}">${icon('plus')}${words.manage}</a>`;
+    const action = `<button type="button" class="action primary" data-add-bill data-key="add-bill" ${data ? '' : 'disabled'}>${icon('plus')}${words.add}</button>`;
     const currency = data && new Intl.NumberFormat(locale, {style:'currency', currency:data.currency});
     const precise = new Intl.NumberFormat(locale, {maximumFractionDigits:6});
     const date = (month, form='long') => new Intl.DateTimeFormat(locale, {month:form, timeZone:'UTC'}).format(
@@ -455,7 +606,8 @@ class EnergyLedgerPanel extends HTMLElement {
           : `<p class="quiet">${words.noBill}</p>`}</div>`;
       const table = rows.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind));
       const rowHTML = row => `<tr><td>${date(row.month)}</td><td>${words[row.kind]}</td>
-        <td class="align">${amount(row.usage, 'usage', row.unit)}</td><td class="align">${amount(row.cost,'cost')}</td></tr>`;
+        <td class="align">${amount(row.usage, 'usage', row.unit)}</td><td class="align">${amount(row.cost,'cost')}</td>
+        <td><button class="bill-edit" data-edit-kind="${row.kind}" data-edit-month="${row.month}" aria-label="${words.edit}: ${words[row.kind]} · ${date(row.month)}">${words.edit}</button></td></tr>`;
       const recentSection = recent.length ? `<section class="recent card lower" aria-labelledby="recent-title">
         <h2 id="recent-title">${words.recent}</h2><ul>${recent.map(row => `<li><div>
           <span class="cat"><span class="pict ${row.kind}">${icon(row.kind)}</span>${words[row.kind]}</span>
@@ -479,7 +631,8 @@ class EnergyLedgerPanel extends HTMLElement {
         ${rows.length ? `<details class="section card detail" ${wasOpen ? 'open' : ''}><summary data-key="details">${words.details}${icon('chev')}</summary>
           <div class="table-wrap"><table><thead><tr><th scope="col">${words.month}</th>
           <th scope="col">${words.service}</th><th scope="col" class="align">${words.usage}</th>
-          <th scope="col" class="align">${words.cost}</th></tr></thead><tbody>${table.map(rowHTML).join('')}</tbody></table></div></details>` : ''}`;
+          <th scope="col" class="align">${words.cost}</th><th scope="col"><span class="sr-only">${words.edit}</span></th></tr></thead><tbody>${table.map(rowHTML).join('')}</tbody></table></div></details>` : ''}
+        <footer class="bill-footer"><a href="${MANAGE}">${words.manage}</a></footer>`;
     }
     this.main.lang = this.language;
     this.main.setAttribute('aria-busy', String(this.loading));
