@@ -23,7 +23,7 @@ const icon = name => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none
 const COPY = {
   tr: {
     title: 'Enerji Takip', manage: 'Fatura yönetimi', refresh: 'Yenile', year: 'Fatura yılı',
-    recent: 'Son faturalar', all: 'Genel Bakış', electricity: 'Elektrik', gas: 'Doğal Gaz', water: 'Su',
+    recent: 'Son faturalar', all: 'Özet', electricity: 'Elektrik', gas: 'Doğal Gaz', water: 'Su',
     total: 'Toplam fatura tutarı', yearBills: 'Kayıtlı faturalar', period: 'Aylık görünüm',
     cost: 'Tutar', usage: 'Tüketim', details: 'Fatura dökümü', month: 'Dönem',
     service: 'Tür', noBill: 'Kayıt yok', unavailable: 'Faturalar yüklenemedi.',
@@ -212,6 +212,56 @@ tr:last-child td { border-bottom:0; }
   .point { grid-template-rows:72px auto; }
   .readout-list { grid-template-columns:repeat(auto-fit,minmax(90px,1fr)); }
 }
+/* Home-style panels: neutral surfaces, distinct resource glyphs and one primary navigation. */
+:host {
+  --surface:#fff; --page:#f2f2f7; --text:#1c1c1e; --muted:#505057; --line:#d9d9df;
+  --subtle:#ebebf0; --accent:#084ba9; --accent-tint:#e3eeff; --sky:#0055bb;
+  --shadow:none; --bar:#437BC9;
+}
+:host([dark]) {
+  --surface:#242426; --page:#1c1c1e; --text:#f5f5f7; --muted:#b8b8be;
+  --line:#3a3a3d; --subtle:#303034; --accent:#a4caff; --accent-tint:#22364d;
+  --sky:#a4caff; --bar:#729ce8; --shadow:none;
+}
+.shell { max-width:1100px; padding:clamp(14px,2.7vw,30px) clamp(12px,2.8vw,34px) 40px; }
+.head { margin-bottom:14px; gap:9px 14px; }
+h1 { font-size:clamp(1.4rem,3vw,1.95rem); letter-spacing:-.035em; }
+.mark { width:36px; height:36px; border-radius:11px; color:var(--sky); background:var(--accent-tint); box-shadow:none; }
+.mark svg { width:20px; height:20px; }
+.action,select { font-size:.92rem; border-radius:12px; }
+a.action.primary,:host([dark]) a.action.primary { color:var(--sky); background:var(--accent-tint); border-color:transparent; }
+a.action.primary:hover,:host([dark]) a.action.primary:hover { color:var(--sky); background:var(--subtle); border-color:var(--line); }
+.categories { width:100%; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:12px; border-color:transparent; }
+.categories .segment { min-width:0; min-height:44px; padding:5px 3px; font-size:clamp(.78rem,2.1cqw,.94rem); }
+.categories .segment[aria-pressed=true] { box-shadow:none; }
+.hero.card { display:flex; flex-direction:row; justify-content:space-between; align-items:center; min-height:0;
+  gap:12px; padding:clamp(15px,2.6cqw,25px); margin-bottom:10px; border-radius:20px; color:var(--text); background:var(--surface); }
+.hero::after,.hero::before { content:none; }
+.hero-copy { min-width:0; }
+.hero-label,.hero-note { color:var(--muted); font-size:.9rem; }
+.hero-value { font-size:clamp(1.8rem,6cqw,3.2rem); margin:.16em 0; }
+.hero-pict { width:46px; height:46px; border-radius:14px; }
+.metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.metric-grid button.card { display:block; padding:clamp(7px,1.7cqw,15px); border-radius:16px; }
+.metric-grid .cat { font-size:clamp(.76rem,2.2cqw,.95rem); }
+.metric-grid .card-value { display:block; text-align:left; margin:6px 0 1px; font-size:clamp(.94rem,3.1cqw,1.4rem); }
+.metric-grid .quiet { display:block; text-align:left; overflow-wrap:anywhere; font-size:clamp(.73rem,1.9cqw,.88rem); }
+.section { margin-top:12px; }
+.lower { margin-top:12px; }
+.chart-section.electricity { --bar:var(--electric); }
+.chart-section.gas { --bar:var(--gas); }
+.chart-section.water { --bar:var(--water); }
+.point[aria-pressed=true] .column { background:var(--bar); }
+.point[aria-pressed=true] { box-shadow:inset 0 0 0 2px var(--accent); }
+@container(max-width:500px) {
+  .brand,.actions { gap:6px; }
+  .head { align-items:start; }
+  .actions > * { min-height:44px; }
+  .metric-grid .cat { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+  .metric-grid .pict { width:28px; height:28px; border-radius:8px; }
+  .metric-grid .pict svg { width:16px; height:16px; }
+}
+
 @media(forced-colors:active) {
   .column { background:CanvasText; forced-color-adjust:none; }
   .segment[aria-pressed=true],.point[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-2px; }
@@ -370,8 +420,8 @@ class EnergyLedgerPanel extends HTMLElement {
       const selectedRows = monthly.get(selected) ?? [];
       const peak = Math.max(1, ...[...monthly.values()].map(items => Number(sum(items, this.metric))));
       const shown = (items, metric, unit) => items.length ? amount(sum(items, metric), metric, unit) : '—';
-      const segments = (values, active, attribute, label) =>
-        `<div class="segments" role="group" aria-label="${label}">${values.map(key =>
+      const segments = (values, active, attribute, label, classes = '') =>
+        `<div class="segments ${classes}" role="group" aria-label="${label}">${values.map(key =>
           `<button type="button" class="segment" data-${attribute}="${key}" data-key="${attribute}-${key}"
             aria-pressed="${active === key}">${words[key] || key}</button>`).join('')}</div>`;
       const cards = KINDS.map(kind => {
@@ -406,23 +456,26 @@ class EnergyLedgerPanel extends HTMLElement {
       const table = rows.slice().sort((a,b) => b.month.localeCompare(a.month) || KINDS.indexOf(a.kind)-KINDS.indexOf(b.kind));
       const rowHTML = row => `<tr><td>${date(row.month)}</td><td>${words[row.kind]}</td>
         <td class="align">${amount(row.usage, 'usage', row.unit)}</td><td class="align">${amount(row.cost,'cost')}</td></tr>`;
-      content = `<div class="top"><section class="recent card" aria-labelledby="recent-title"><h2 id="recent-title">${words.recent}</h2>
-        ${recent.length ? `<ul>${recent.map(row => `<li><div><span class="cat"><span class="pict ${row.kind}">${icon(row.kind)}</span>${words[row.kind]}</span>
-          <span class="quiet date">${date(row.month)}</span></div><strong class="numeric cost">${amount(row.cost,'cost')}</strong></li>`).join('')}</ul>`
-          : `<p class="quiet">${words.noBill}</p>`}</section><section class="hero" aria-label="${words.total}">
-        <span class="hero-tag">${data.year}</span><div>
-        <p class="hero-label">${words.total}</p><p class="hero-value numeric">${shown(records,'cost')}</p>
-        <p class="hero-note">${words.yearBills}: ${records.length}</p></div></section></div>
-        <div class="metric-grid section" aria-label="${words.group}">${cards}</div>
-        <section class="section" aria-labelledby="period-title">
-          <div class="filters">${segments(THEMES,this.category,'category',words.group)}
-            ${this.category === 'all' ? '' : segments(['cost','usage'],this.metric,'metric',words.metric)}
-            ${this.category === 'gas' && this.metric === 'usage' && gasUnits.length > 1 ?
-              segments(gasUnits, chartUnit, 'unit', words.unit) : ''}</div>
+      const recentSection = recent.length ? `<section class="recent card lower" aria-labelledby="recent-title">
+        <h2 id="recent-title">${words.recent}</h2><ul>${recent.map(row => `<li><div>
+          <span class="cat"><span class="pict ${row.kind}">${icon(row.kind)}</span>${words[row.kind]}</span>
+          <span class="quiet date">${date(row.month)}</span></div><strong class="numeric cost">${amount(row.cost,'cost')}</strong></li>`).join('')}</ul></section>` : '';
+      content = `${segments(THEMES,this.category,'category',words.group,'categories')}
+        <section class="hero card ${this.category}" aria-label="${words.total}">
+          <div class="hero-copy"><p class="hero-label">${this.category === 'all' ? words.total : words[this.category]}</p>
+          <p class="hero-value numeric">${shown(rows,'cost')}</p>
+          <p class="hero-note">${rows.length} ${words.bills}</p></div>
+          <span class="pict hero-pict">${icon(this.category)}</span></section>
+        ${this.category === 'all' ? `<div class="metric-grid" aria-label="${words.group}">${cards}</div>` : ''}
+        <section class="section chart-section ${this.category}" aria-labelledby="period-title">
           <div class="card chart-card"><div class="heading"><h2 id="period-title">${words.period}</h2>
             <span class="quiet">${this.metric === 'cost' ? data.currency : chartUnit}</span></div>
+            ${this.category === 'all' ? '' : `<div class="filters">${segments(['cost','usage'],this.metric,'metric',words.metric)}
+              ${this.category === 'gas' && this.metric === 'usage' && gasUnits.length > 1 ?
+                segments(gasUnits, chartUnit, 'unit', words.unit) : ''}</div>`}
             ${rows.length ? `<div class="chart-scale numeric" aria-hidden="true">${peakLabel}</div><div class="chart" role="group" aria-label="${words.period}">${points}</div>${readout}` :
               `<div class="empty"><p class="quiet">${words.noBill}</p></div>`}</div></section>
+        ${this.category === 'all' ? recentSection : ''}
         ${rows.length ? `<details class="section card detail" ${wasOpen ? 'open' : ''}><summary data-key="details">${words.details}${icon('chev')}</summary>
           <div class="table-wrap"><table><thead><tr><th scope="col">${words.month}</th>
           <th scope="col">${words.service}</th><th scope="col" class="align">${words.usage}</th>
