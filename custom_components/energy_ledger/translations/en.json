@@ -32,14 +32,16 @@
       "init": {
         "title": "Bill ledger",
         "menu_options": {
-          "record": "Add / correct bill",
+          "record": "Add bill",
           "delete": "Delete bill",
           "import": "Paste a batch",
-          "import_excel": "Upload an Excel workbook"
+          "import_excel": "Upload an Excel workbook",
+          "edit": "Edit an existing bill",
+          "undo_excel": "Undo last Excel import"
         }
       },
       "record": {
-        "title": "Add / correct bill",
+        "title": "Add bill",
         "description": "Enter the bill month as YYYY-MM. You will see any existing bill for the same month and resource before saving.",
         "data": {
           "kind": "Resource",
@@ -79,6 +81,29 @@
         "data": {
           "workbook": "Excel workbook (.xlsx)"
         }
+      },
+      "edit": {
+        "title": "Choose a bill to edit",
+        "data": {
+          "record": "Bill"
+        }
+      },
+      "edit_record": {
+        "title": "Edit bill",
+        "description": "{bill} · Current unit: {unit}",
+        "data": {
+          "unit": "Consumption unit",
+          "consumption": "Monthly consumption",
+          "cost": "Total bill cost"
+        }
+      },
+      "edit_confirm": {
+        "title": "Confirm correction",
+        "description": "Previous → New:\n\n{previous} → {summary}"
+      },
+      "undo_excel": {
+        "title": "Undo last Excel import",
+        "description": "{count} records will be undone. {skipped} records changed since import will be left alone.\n\n{summary}"
       }
     },
     "error": {
@@ -94,8 +119,13 @@
       "invalid_workbook": "Choose a valid .xlsx workbook. Check its columns, size and that it has no formulas or external links. No changes were saved."
     },
     "abort": {
-      "no_records": "There are no bills to delete.",
-      "record_not_found": "That bill no longer exists. Reopen the form and choose a current record."
+      "no_records": "There are no bills yet.",
+      "record_not_found": "That bill no longer exists. Reopen the form and choose a current record.",
+      "edit_changed": "The bill changed during editing. Reopen the current record to review it.",
+      "undo_unavailable": "There is no Excel import to undo.",
+      "undo_no_applicable": "All {skipped} records have changed since import. There is nothing left to undo.",
+      "undo_changed": "The import or its records changed while you were reviewing it. Reopen Undo to review again.",
+      "write_unverified": "The write could not be verified. Check the current records before trying again."
     }
   }
 }

@@ -32,14 +32,16 @@
       "init": {
         "title": "Fatura Defteri",
         "menu_options": {
-          "record": "Fatura ekle / düzelt",
+          "record": "Fatura ekle",
           "delete": "Fatura sil",
           "import": "Metinden toplu aktar",
-          "import_excel": "Excel dosyası yükle"
+          "import_excel": "Excel dosyası yükle",
+          "edit": "Mevcut faturayı düzenle",
+          "undo_excel": "Son Excel aktarımını geri al"
         }
       },
       "record": {
-        "title": "Fatura ekle / düzelt",
+        "title": "Fatura ekle",
         "description": "Fatura ayını YYYY-MM biçiminde girin. Aynı ay ve tür için eski kayıt önizlemede gösterilir.",
         "data": {
           "kind": "Kaynak",
@@ -79,6 +81,29 @@
         "data": {
           "workbook": "Excel dosyası (.xlsx)"
         }
+      },
+      "edit": {
+        "title": "Düzenlenecek faturayı seç",
+        "data": {
+          "record": "Fatura"
+        }
+      },
+      "edit_record": {
+        "title": "Faturayı düzenle",
+        "description": "{bill} · Mevcut birim: {unit}",
+        "data": {
+          "unit": "Tüketim birimi",
+          "consumption": "Aylık tüketim",
+          "cost": "Toplam fatura tutarı"
+        }
+      },
+      "edit_confirm": {
+        "title": "Değişikliği onayla",
+        "description": "Önceki → Yeni:\n\n{previous} → {summary}"
+      },
+      "undo_excel": {
+        "title": "Son Excel aktarımını geri al",
+        "description": "{count} kayıt geri alınacak. Aktarımdan sonra değiştirilen {skipped} kayda dokunulmayacak.\n\n{summary}"
       }
     },
     "error": {
@@ -94,8 +119,13 @@
       "invalid_workbook": "Geçerli bir .xlsx dosyası seçin. Sütunları, dosya boyutunu ve formül/dış bağlantı olmadığını kontrol edin. Hiçbir satır kaydedilmedi."
     },
     "abort": {
-      "no_records": "Silinecek fatura yok.",
-      "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin."
+      "no_records": "Henüz fatura kaydı yok.",
+      "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",
+      "edit_changed": "Fatura işlem sırasında değişti. Güncel kaydı yeniden açıp inceleyin.",
+      "undo_unavailable": "Geri alınabilecek bir Excel aktarımı yok.",
+      "undo_no_applicable": "Bu aktarımdaki {skipped} kayıt sonradan değiştirildi; geri alınabilecek kayıt kalmadı.",
+      "undo_changed": "Aktarım veya ilgili kayıtlar inceleme sırasında değişti. Geri alma işlemini yeniden açın.",
+      "write_unverified": "Kayıt işlemi doğrulanamadı. Tekrar denemeden önce güncel faturaları kontrol edin."
     }
   }
 }

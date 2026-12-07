@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import csv
 from io import StringIO
 import re
+from uuid import uuid4
 
 KINDS = {"electricity": "kWh", "gas": "m³", "water": "m³"}
 GAS_ENERGY_UNIT = "kWh"
@@ -54,7 +55,9 @@ def merge_records(existing, incoming, now, tz):
     if len(set(keys)) != len(keys):
         raise ValueError("duplicate_record")
     merged = {(r["kind"], r["month"]): dict(r) for r in existing}
-    merged.update(zip(keys, validated))
+    for key, row in zip(keys, validated):
+        if key not in merged or not _equivalent_bill(merged[key], row):
+            merged[key] = row
     if len(merged) > MAX_STORED_RECORDS:
         raise ValueError("ledger_full")
     return sorted(merged.values(), key=lambda row: (row["kind"], row["month"]))
@@ -182,7 +185,85 @@ def validate_storage_data(data, *, require_units=False):
     projection_version = data.get("projection_version")
     if isinstance(projection_version, int) and not isinstance(projection_version, bool):
         migrated["projection_version"] = projection_version
+    if "excel_undo" in data:
+        try:
+            migrated["excel_undo"] = _validate_excel_undo(data["excel_undo"], migrated["records"])
+        except ValueError:
+            # Never let invalid optional undo metadata hide authoritative bills.
+            pass
     return migrated
+
+
+def _equivalent_bill(left, right):
+    return (_key(left) == _key(right) and row_unit(left) == row_unit(right) and
+            left["deleted"] == right["deleted"] and
+            amount(left["consumption"]) == amount(right["consumption"]) and
+            amount(left["cost"]) == amount(right["cost"]))
+
+
+def _key(row):
+    return row["kind"], row["month"]
+
+
+def _validate_excel_undo(data, rows):
+    """Ensure a stored journal is bounded and refers only to still-eligible rows."""
+    if not isinstance(data, dict):
+        raise ValueError("invalid_storage")
+    token, skipped, changes = data.get("token"), data.get("skipped"), data.get("changes")
+    if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token) or
+            type(skipped) is not int or not isinstance(changes, list) or
+            not 0 <= skipped <= MAX_IMPORT_RECORDS or
+            not 1 <= skipped + len(changes) <= MAX_IMPORT_RECORDS):
+        raise ValueError("invalid_storage")
+    current = {_key(row): row for row in rows}
+    eligible = []
+    seen = set()
+    for change in changes:
+        if not isinstance(change, dict) or "before" not in change:
+            raise ValueError("invalid_storage")
+        after = validate_stored_records([change.get("after")], require_units=True)[0]
+        before = (None if change["before"] is None else
+                  validate_stored_records([change["before"]], require_units=True)[0])
+        key = _key(after)
+        if (after["deleted"] or key in seen or after != current.get(key) or
+                (before is not None and (_key(before) != key or before == after))):
+            raise ValueError("invalid_storage")
+        seen.add(key)
+        eligible.append({"before": before, "after": after})
+    return {"token": token, "changes": eligible, "skipped": skipped}
+
+
+def new_excel_undo(existing, updated):
+    """Remember changed rows, not every row listed in the workbook."""
+    original = {_key(row): row for row in existing}
+    changes = [{"before": original.get(_key(row)), "after": row}
+               for row in updated if row != original.get(_key(row))]
+    return {"token": uuid4().hex, "changes": changes, "skipped": 0}
+
+
+def invalidate_excel_undo(journal, updated):
+    """Permanently drop eligibility on edits, even if a later edit reverses them."""
+    if journal is None:
+        return None
+    current = {_key(row): row for row in updated}
+    changes = [change for change in journal["changes"]
+               if change["after"] == current.get(_key(change["after"]))]
+    skipped = len(journal["changes"]) - len(changes)
+    if not skipped:
+        return journal
+    return {"token": uuid4().hex, "changes": changes, "skipped": journal["skipped"] + skipped}
+
+
+def restore_excel_undo(rows, journal):
+    """Restore previous rows exactly; remove rows that did not exist at all."""
+    restored = {_key(row): row for row in rows}
+    for change in journal["changes"]:
+        key = _key(change["after"])
+        if change["before"] is None:
+            restored.pop(key)
+        else:
+            restored[key] = change["before"]
+    return sorted(restored.values(), key=_key)
 
 
 def record_versions(records, keys):
@@ -203,8 +284,10 @@ def require_reviewed_versions(records, expected):
 
 def upsert(records, record):
     """One record per resource/month; a correction replaces, never appends."""
-    result = [r for r in records if (r["kind"], r["month"]) !=
-              (record["kind"], record["month"])] + [dict(record)]
+    existing = next((row for row in records if _key(row) == _key(record)), None)
+    if existing is not None and _equivalent_bill(existing, record):
+        return records
+    result = [row for row in records if _key(row) != _key(record)] + [dict(record)]
     if len(result) > MAX_STORED_RECORDS:
         raise ValueError("ledger_full")
     return sorted(result, key=lambda r: (r["kind"], r["month"]))

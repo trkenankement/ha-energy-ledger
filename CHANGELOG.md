@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Select an existing bill and edit its prefilled values with an explicit old/new review.
+- Preview and undo the last Excel import that changed records, including after Home Assistant restarts. Subsequent edits are preserved.
+- No change to the accounting month model, sidebar or Energy statistic IDs.
+
 ## 0.6.0
 
 - Remove the duplicate sidebar dashboard and its custom endpoints. Use the built-in Energy dashboard for reports.

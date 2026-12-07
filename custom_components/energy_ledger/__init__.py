@@ -15,9 +15,9 @@ from homeassistant.util import dt as dt_util
 
 from .const import (DOMAIN, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
                     STORAGE_MINOR_VERSION, STORAGE_VERSION)
-from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, merge_records,
-                     migrate_storage_data, remove, row_unit,
-                     require_reviewed_versions, statistics, upsert,
+from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, invalidate_excel_undo,
+                     merge_records, migrate_storage_data, new_excel_undo, remove,
+                     require_reviewed_versions, restore_excel_undo, row_unit, statistics, upsert,
                      validate_record, validate_storage_data)
 
 
@@ -36,8 +36,10 @@ class LedgerManager:
         self.hass = hass
         self.entry = entry
         self.records = []
-        # The 2.1 schema adds the actual billed unit. Its major version prevents
-        # older software from misinterpreting new kWh gas bills as m³.
+        self.excel_undo = None
+        # The major version prevents older software from misinterpreting kWh
+        # gas bills as m³. The optional Excel journal keeps the 2.1 envelope
+        # so older releases can still read the authoritative bill records.
         self.store = LedgerStore(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}",
             private=True, atomic_writes=True, minor_version=STORAGE_MINOR_VERSION)
@@ -51,13 +53,21 @@ class LedgerManager:
         stored = await self.store.async_load()
         data = {"records": []} if stored is None else validate_storage_data(stored, require_units=True)
         self.records = data["records"]
+        self.excel_undo = data.get("excel_undo")
         self.projection_ready = data.get("projection_version") == PROJECTION_VERSION
         if self.projection_ready:
             await self.publish()
         return not self.projection_ready
 
     def storage_data(self):
-        return {"records": self.records, "projection_version": PROJECTION_VERSION}
+        return self._storage_data(self.records, self.excel_undo) | {"projection_version": PROJECTION_VERSION}
+
+    @staticmethod
+    def _storage_data(records, excel_undo):
+        data = {"records": records}
+        if excel_undo is not None:
+            data["excel_undo"] = excel_undo
+        return data
 
     async def clear_statistics(self):
         """Remove only this integration's owned series before a rebuild."""
@@ -149,7 +159,7 @@ class LedgerManager:
             require_reviewed_versions(self.records, reviewed)
             await self._commit(remove(self.records, kind, month))
 
-    async def save_records(self, incoming, *, reviewed=None):
+    async def save_records(self, incoming, *, reviewed=None, track_excel=False):
         async with self.lock:
             require_reviewed_versions(self.records, reviewed)
             now = dt_util.utcnow()
@@ -157,15 +167,47 @@ class LedgerManager:
             # Reject projection bounds before committing any of the batch.
             for kind in KINDS:
                 await self.hass.async_add_executor_job(statistics, records, kind, self.tz, now)
-            await self._commit(records)
+            await self._commit(records, track_excel=track_excel)
 
-    async def _commit(self, records):
+    def preview_excel_undo(self):
+        """Return a snapshot suitable for a subsequent confirmation."""
+        if self.excel_undo is None:
+            raise ValueError("undo_unavailable")
+        return deepcopy(self.excel_undo)
+
+    async def undo_excel_import(self, token):
+        async with self.lock:
+            journal = self.excel_undo
+            if journal is None:
+                raise ValueError("undo_unavailable")
+            if journal["token"] != token:
+                raise ValueError("undo_changed")
+            if not journal["changes"]:
+                raise ValueError("undo_unavailable")
+            records = restore_excel_undo(self.records, journal)
+            await self._commit(records, consume_excel_undo=True)
+            return len(journal["changes"])
+
+    async def _commit(self, records, *, track_excel=False, consume_excel_undo=False):
         if records == self.records:
             return
-        # Persist the authoritative bills and a dirty projection before clearing
-        # Recorder. A crash or failed rebuild is retried on startup/hourly refresh.
-        await self.store.async_save({"records": records})
+        if track_excel:
+            journal = new_excel_undo(self.records, records)
+        elif consume_excel_undo:
+            journal = None
+        else:
+            journal = invalidate_excel_undo(self.excel_undo, records)
+        # Persist both authoritative bills and undo in the same atomic write,
+        # before clearing Recorder. An interrupted projection can be retried.
+        data = self._storage_data(records, journal)
+        await self.store.async_save(data)
+        # HA's Store may log a write failure rather than raise. Verify changes
+        # affecting undo before treating the new journal and bills as committed.
+        if (journal is not None or self.excel_undo is not None) and (
+                await self.store.async_load() != data):
+            raise OSError("Ledger Store write could not be verified")
         self.records = deepcopy(records)
+        self.excel_undo = deepcopy(journal)
         self.projection_ready = False
         try:
             if self.hass.is_running:

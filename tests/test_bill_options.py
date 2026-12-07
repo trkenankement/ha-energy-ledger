@@ -12,6 +12,17 @@ from zoneinfo import ZoneInfo
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/energy_ledger"
 NOW = datetime(2026, 12, 7, tzinfo=timezone.utc)
 DATA = "kind;month;unit;consumption;cost\ngas;2026-11;kWh;224,67;351\n"
+GAS = {"kind": "gas", "month": "2026-11", "unit": "kWh",
+       "consumption": "100", "cost": "155", "deleted": False}
+WATER = {"kind": "water", "month": "2026-10", "unit": "m³",
+         "consumption": "6", "cost": "396", "deleted": False}
+
+
+class Required(str):
+    def __new__(cls, key, default=None):
+        instance = super().__new__(cls, key)
+        instance.default = default
+        return instance
 
 
 class Flow:
@@ -26,6 +37,9 @@ class Flow:
 
     def async_create_entry(self, **kwargs):
         return {"type": "create_entry", **kwargs}
+
+    def async_abort(self, **kwargs):
+        return {"type": "abort", **kwargs}
 
 
 class BillOptionsTests(IsolatedAsyncioTestCase):
@@ -62,6 +76,7 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         selector = SimpleNamespace(**{key: lambda *args, **kwargs: args or kwargs for key in (
             "FileSelector", "FileSelectorConfig", "TextSelector", "TextSelectorConfig",
             "SelectSelector", "SelectSelectorConfig")})
+        selector.SelectSelectorMode = SimpleNamespace(DROPDOWN="dropdown")
         pseudo_package = ModuleType("bill_options_test")
         pseudo_package.__path__ = [str(COMPONENT)]
         mocks = {
@@ -72,7 +87,7 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
             "homeassistant.core": SimpleNamespace(callback=lambda fn: fn),
             "homeassistant.helpers": SimpleNamespace(selector=selector),
             "homeassistant.util": SimpleNamespace(dt=SimpleNamespace(utcnow=lambda: NOW)),
-            "probatio": SimpleNamespace(Schema=lambda d: d, Required=lambda key, **_: key),
+            "probatio": SimpleNamespace(Schema=lambda d: d, Required=Required),
         }
         with patch.dict(sys.modules, mocks):
             spec = spec_from_file_location("bill_options_test.config_flow", COMPONENT / "config_flow.py")
@@ -80,9 +95,10 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
             spec.loader.exec_module(flow)
         self.flow = flow.BillOptions()
         self.manager = SimpleNamespace(records=[], currency="TRY", tz=ZoneInfo("Europe/Istanbul"),
-                                       save_records=AsyncMock(), save_record=AsyncMock())
+                                       save_records=AsyncMock(), save_record=AsyncMock(),
+                                       undo_excel_import=AsyncMock())
         self.flow.hass = SimpleNamespace(data={"energy_ledger": {"fixture": self.manager}},
-                                        async_add_executor_job=schedule)
+                                        config=SimpleNamespace(language="en"), async_add_executor_job=schedule)
         self.flow.config_entry = SimpleNamespace(entry_id="fixture")
 
     async def test_excel_is_native_and_explicitly_confirmed(self):
@@ -98,6 +114,12 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.assertEqual(args[0][0]["unit"], "kWh")
         self.assertEqual(args[0][0]["consumption"], "224.67")
         self.assertIn(("gas", "2026-11"), kwargs["reviewed"])
+        self.assertIs(kwargs["track_excel"], True)
+
+    async def test_text_import_does_not_create_undo_journal(self):
+        await self.flow.async_step_import({"bills": DATA})
+        await self.flow.async_step_import_confirm({})
+        self.assertNotIn("track_excel", self.manager.save_records.await_args.kwargs)
 
     async def test_unusable_upload_is_generic_and_never_saved(self):
         self.contents = None
@@ -126,3 +148,105 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.manager.save_record.assert_not_awaited()
         await self.flow.async_step_confirm({})
         self.assertEqual(self.manager.save_record.await_args.args[0]["unit"], "kWh")
+
+    async def test_edit_selector_defaults_identity_and_preview(self):
+        self.manager.records = [dict(WATER), dict(GAS),
+                                {**WATER, "month": "2026-09", "deleted": True}]
+        menu = (await self.flow.async_step_init())["menu_options"]
+        self.assertIn("edit", menu)
+        self.assertIn("undo_excel", menu)
+        for lang, labels in (("en", ("Natural gas", "Water")), ("tr-TR", ("Doğal gaz", "Su"))):
+            self.flow.hass.config.language = lang
+            with self.subTest(lang=lang):
+                choices = (await self.flow.async_step_edit())["data_schema"]["record"][0]
+                self.assertEqual(choices, {"mode": "dropdown", "options": [
+                    {"value": "gas:2026-11", "label": f"2026-11 · {labels[0]}"},
+                    {"value": "water:2026-10", "label": f"2026-10 · {labels[1]}"},
+                ]})
+        form = await self.flow.async_step_edit({"record": "gas:2026-11"})
+        self.assertEqual(form["step_id"], "edit_record")
+        self.assertEqual(form["description_placeholders"], {"bill": "2026-11 · Doğal gaz", "unit": "kWh"})
+        self.assertEqual({key: key.default for key in form["data_schema"]},
+                         {"consumption": "100", "cost": "155", "unit": "kWh"})
+        review = await self.flow.async_step_edit_record({"unit": "m³", "consumption": "15,3", "cost": "159",
+                                                      "kind": "water", "month": "2026-10"})
+        self.assertEqual(review["step_id"], "edit_confirm")
+        self.assertEqual(review["description_placeholders"], {
+            "previous": "2026-11 · Doğal gaz · 100 kWh · 155 TRY",
+            "summary": "2026-11 · Doğal gaz · 15.3 m³ · 159 TRY"})
+        self.manager.save_record.assert_not_awaited()
+        self.assertEqual((await self.flow.async_step_edit_confirm({}))["type"], "create_entry")
+        args, kwargs = self.manager.save_record.await_args
+        self.assertEqual(args[0], {**GAS, "unit": "m³", "consumption": "15.3", "cost": "159"})
+        self.assertEqual(kwargs["reviewed"], {("gas", "2026-11"): ("kWh", "100", "155", False)})
+
+    async def test_edit_conflicts_do_not_reset_initial_baseline(self):
+        self.manager.records = [dict(WATER)]
+        self.assertEqual((await self.flow.async_step_edit({"record": "missing"}))["errors"],
+                         {"base": "record_not_found"})
+        form = await self.flow.async_step_edit({"record": "water:2026-10"})
+        self.assertNotIn("unit", form["data_schema"])
+        self.manager.records[0]["cost"] = "365"
+        edit = await self.flow.async_step_edit_record({"consumption": "15", "cost": "160"})
+        self.assertEqual(edit, {"type": "abort", "reason": "edit_changed"})
+        self.manager.save_record.assert_not_awaited()
+
+        await self.flow.async_step_edit({"record": "water:2026-10"})
+        await self.flow.async_step_edit_record({"consumption": "15", "cost": "160"})
+        self.manager.records[0]["cost"] = "381"
+        self.manager.save_record.side_effect = ValueError("record_changed")
+        commit = await self.flow.async_step_edit_confirm({})
+        self.assertEqual(commit, {"type": "abort", "reason": "edit_changed"})
+        self.assertEqual(self.manager.save_record.await_args.kwargs["reviewed"],
+                         {("water", "2026-10"): ("m³", "6", "365", False)})
+
+    async def test_undo_review_localized_and_explicit(self):
+        self.manager.preview_excel_undo = lambda: {
+            "token": "review-only", "changes": [{"before": GAS, "after": {**GAS, "cost": "351"}},
+                                                {"before": None, "after": WATER}],
+            "skipped": 1}
+        for lang, removed, gas in (("en", "Will be removed", "Natural gas"),
+                                   ("tr", "Kaldırılacak", "Doğal gaz")):
+            self.flow.hass.config.language = lang
+            with self.subTest(lang=lang):
+                review = await self.flow.async_step_undo_excel()
+                self.assertEqual(review["step_id"], "undo_excel")
+                values = review["description_placeholders"]
+                self.assertEqual((values["count"], values["skipped"]), ("2", "1"))
+                self.assertIn(f"351 TRY → 2026-11 · {gas} · 100 kWh · 155 TRY", values["summary"])
+                self.assertIn(f"396 TRY → {removed}", values["summary"])
+                self.assertNotIn("review-only", repr(review))
+                self.manager.undo_excel_import.assert_not_awaited()
+        self.assertEqual((await self.flow.async_step_undo_excel({}))["type"], "create_entry")
+        self.manager.undo_excel_import.assert_awaited_once_with("review-only")
+
+    async def test_undo_conflict_or_nothing_to_restore(self):
+        def unavailable():
+            raise ValueError("undo_unavailable")
+
+        self.manager.preview_excel_undo = unavailable
+        self.assertEqual(await self.flow.async_step_undo_excel(), {"type": "abort", "reason": "undo_unavailable"})
+        self.manager.preview_excel_undo = lambda: {"token": "nothing", "changes": [], "skipped": 2}
+        self.assertEqual(await self.flow.async_step_undo_excel(), {"type": "abort", "reason": "undo_no_applicable",
+                                                                 "description_placeholders": {"skipped": "2"}})
+        self.manager.undo_excel_import.assert_not_awaited()
+        self.manager.preview_excel_undo = lambda: {"token": "stale", "changes": [{"before": None, "after": WATER}],
+                                                   "skipped": 0}
+        await self.flow.async_step_undo_excel()
+        self.manager.undo_excel_import.side_effect = ValueError("undo_changed")
+        self.assertEqual(await self.flow.async_step_undo_excel({}), {"type": "abort", "reason": "undo_changed"})
+        self.manager.undo_excel_import.assert_awaited_once_with("stale")
+
+    async def test_unverified_writes_require_reopening_and_never_expose_details(self):
+        self.manager.records = [dict(GAS), dict(WATER)]
+        self.manager.preview_excel_undo = lambda: {"token": "fixture", "changes": [
+            {"before": None, "after": WATER}], "skipped": 0}
+        await self.flow.async_step_edit({"record": "gas:2026-11"})
+        await self.flow.async_step_edit_record({"consumption": "130", "cost": "219"})
+        await self.flow.async_step_import_excel({"workbook": "fixture"})
+        await self.flow.async_step_undo_excel()
+        for fn, save in ((self.flow.async_step_edit_confirm, self.manager.save_record),
+                         (self.flow.async_step_import_confirm, self.manager.save_records),
+                         (self.flow.async_step_undo_excel, self.manager.undo_excel_import)):
+            save.side_effect = OSError("private storage file details")
+            self.assertEqual(await fn({}), {"type": "abort", "reason": "write_unverified"})

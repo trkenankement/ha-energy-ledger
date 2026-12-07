@@ -19,6 +19,10 @@ def _read_uploaded_workbook(hass, file_id):
 
 
 RESOURCE_OPTIONS = ["electricity", "gas", "gas_kwh", "water"]
+RESOURCE_NAMES = {
+    "en": {"electricity": "Electricity", "gas": "Natural gas", "water": "Water"},
+    "tr": {"electricity": "Elektrik", "gas": "Doğal gaz", "water": "Su"},
+}
 
 
 class EnergyLedgerFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -58,12 +62,129 @@ class BillOptions(config_entries.OptionsFlow):
         return self.hass.data[DOMAIN][self.config_entry.entry_id]
 
     async def async_step_init(self, user_input=None):
-        return self.async_show_menu(step_id="init", menu_options=["record", "import_excel", "import", "delete"])
+        return self.async_show_menu(step_id="init",
+            menu_options=["record", "edit", "import_excel", "import", "undo_excel", "delete"])
+
+    @property
+    def language(self):
+        # Dynamic dropdown labels and preview rows are not translation keys in HA.
+        return getattr(getattr(self.hass, "config", None), "language", "en").split("-")[0]
+
+    def bill_label(self, row):
+        name = RESOURCE_NAMES.get(self.language, RESOURCE_NAMES["en"])[row["kind"]]
+        return f"{row['month']} · {name}"
 
     def summary(self, row):
         unit = row_unit(row)
-        return f"{row['month']} · {row['kind']} · {row['consumption']} {unit} · {row['cost']} {self.manager.currency}"
+        return f"{self.bill_label(row)} · {row['consumption']} {unit} · {row['cost']} {self.manager.currency}"
 
+    async def async_step_edit(self, user_input=None):
+        choices = {
+            f"{row['kind']}:{row['month']}": row
+            for row in sorted(self.manager.records, key=lambda row: row["month"], reverse=True)
+            if not row["deleted"]
+        }
+        if not choices:
+            return self.async_abort(reason="no_records")
+        errors = {}
+        if user_input is not None:
+            previous = choices.get(user_input.get("record"))
+            if previous is not None:
+                self.edit_previous = dict(previous)
+                key = previous["kind"], previous["month"]
+                self.edit_reviewed = record_versions(self.manager.records, [key])
+                return await self.async_step_edit_record()
+            errors["base"] = "record_not_found"
+        options = [{"value": key, "label": self.bill_label(row)} for key, row in choices.items()]
+        return self.async_show_form(step_id="edit", errors=errors, data_schema=vol.Schema({
+            vol.Required("record"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)),
+        }))
+
+    async def async_step_edit_record(self, user_input=None):
+        previous = self.edit_previous
+        if self.edit_reviewed != record_versions(self.manager.records, self.edit_reviewed):
+            return self.async_abort(reason="edit_changed")
+        errors = {}
+        if user_input is not None:
+            try:
+                self.edit_pending = validate_record({
+                    "kind": previous["kind"], "month": previous["month"],
+                    "unit": user_input.get("unit", row_unit(previous))
+                        if previous["kind"] == "gas" else row_unit(previous),
+                    "consumption": user_input.get("consumption"), "cost": user_input.get("cost"),
+                }, dt_util.utcnow(), self.manager.tz)
+            except ValueError as err:
+                errors["base"] = str(err)
+            else:
+                return await self.async_step_edit_confirm()
+        defaults = previous if user_input is None else {
+            **previous, **{key: user_input[key] for key in ("unit", "consumption", "cost") if key in user_input}
+        }
+        fields = {}
+        if previous["kind"] == "gas":
+            units = ["m³", GAS_ENERGY_UNIT]
+            unit = row_unit(defaults)
+            fields[vol.Required("unit", default=unit if unit in units else row_unit(previous))] = (
+                selector.SelectSelector(selector.SelectSelectorConfig(options=units)))
+
+        fields.update({
+            vol.Required("consumption", default=str(defaults["consumption"])): str,
+            vol.Required("cost", default=str(defaults["cost"])): str,
+        })
+        return self.async_show_form(step_id="edit_record", errors=errors, data_schema=vol.Schema(fields),
+            description_placeholders={"bill": self.bill_label(previous), "unit": row_unit(previous)})
+
+    async def async_step_edit_confirm(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                await self.manager.save_record(self.edit_pending, reviewed=self.edit_reviewed)
+            except ValueError as err:
+                if str(err) == "record_changed":
+                    return self.async_abort(reason="edit_changed")
+                errors["base"] = str(err)
+            except OSError:
+                return self.async_abort(reason="write_unverified")
+            else:
+                return self.async_create_entry(title="", data={})
+        return self.async_show_form(step_id="edit_confirm", data_schema=vol.Schema({}), errors=errors,
+            description_placeholders={
+                "previous": self.summary(self.edit_previous), "summary": self.summary(self.edit_pending),
+            })
+
+    async def async_step_undo_excel(self, user_input=None):
+        if user_input is not None:
+            try:
+                await self.manager.undo_excel_import(self.undo_token)
+            except ValueError as err:
+                if str(err) not in {"undo_changed", "undo_unavailable"}:
+                    raise
+                return self.async_abort(reason=str(err))
+            except OSError:
+                return self.async_abort(reason="write_unverified")
+            return self.async_create_entry(title="", data={})
+        try:
+            preview = self.manager.preview_excel_undo()
+        except ValueError as err:
+            if str(err) != "undo_unavailable":
+                raise
+            return self.async_abort(reason="undo_unavailable")
+        if preview is None:
+            return self.async_abort(reason="undo_unavailable")
+        changes = preview["changes"]
+        skipped = str(preview["skipped"])
+        if not changes:
+            return self.async_abort(reason="undo_no_applicable", description_placeholders={"skipped": skipped})
+        self.undo_token = preview["token"]
+        removed = "Kaldırılacak" if self.language == "tr" else "Will be removed"
+        summaries = [
+            f"{self.summary(row['after'])} → {self.summary(row['before']) if row['before'] else removed}"
+            for row in changes
+        ]
+        return self.async_show_form(step_id="undo_excel", data_schema=vol.Schema({}),
+            description_placeholders={"count": str(len(changes)), "skipped": skipped,
+                                      "summary": "\n\n".join(summaries)})
 
     async def async_step_import_excel(self, user_input=None):
         errors = {}
@@ -79,6 +200,7 @@ class BillOptions(config_entries.OptionsFlow):
                 except ValueError as err:
                     errors["base"] = str(err)
                 else:
+                    self.track_excel = True
                     return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import_excel", errors=errors, data_schema=vol.Schema({
             vol.Required("workbook"): selector.FileSelector(selector.FileSelectorConfig(accept=".xlsx")),
@@ -92,6 +214,7 @@ class BillOptions(config_entries.OptionsFlow):
             except ValueError as err:
                 errors["base"] = str(err)
             else:
+                self.track_excel = False
                 return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import", errors=errors, data_schema=vol.Schema({
             vol.Required("bills"):
@@ -102,9 +225,14 @@ class BillOptions(config_entries.OptionsFlow):
         errors = {}
         if user_input is not None:
             try:
-                await self.manager.save_records(self.pending_batch, reviewed=self.batch_reviewed)
+                if self.track_excel:
+                    await self.manager.save_records(self.pending_batch, reviewed=self.batch_reviewed, track_excel=True)
+                else:
+                    await self.manager.save_records(self.pending_batch, reviewed=self.batch_reviewed)
             except ValueError as err:
                 errors["base"] = str(err)
+            except OSError:
+                return self.async_abort(reason="write_unverified")
             else:
                 return self.async_create_entry(title="", data={})
         keys = [(row["kind"], row["month"]) for row in self.pending_batch]

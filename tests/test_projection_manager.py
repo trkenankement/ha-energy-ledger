@@ -35,6 +35,7 @@ class StoreDouble:
         self.private = kwargs.get("private", False)
         self.data = None
         self.fail_dirty_save = False
+        self.swallow_dirty_save_error = False
         self.fail_clean_save = False
 
     async def async_load(self):
@@ -47,6 +48,9 @@ class StoreDouble:
         if "projection_version" in data and self.fail_clean_save:
             self.fail_clean_save = False
             raise OSError("Projection marker write failed")
+        if "projection_version" not in data and self.swallow_dirty_save_error:
+            self.swallow_dirty_save_error = False
+            return
         self.data = deepcopy(data)
 
 
@@ -343,6 +347,121 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.manager.records), 1)
         self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 19)
         self.assertEqual(self.manager.store.data["records"], self.manager.records)
+
+    @staticmethod
+    def bill(month, usage, unit="m³"):
+        return dict(kind="gas", month=month, unit=unit, consumption=str(usage),
+                    cost=str(float(usage) * 10))
+
+    async def test_excel_undo_restores_overwrites_and_removes_new_series_after_restart(self):
+        await self.save("2026-01", 100)
+        self.hass.now = datetime(2026, 2, 15, 12, tzinfo=TZ)
+        await self.manager.save_records([self.bill("2026-01", 200),
+                                         self.bill("2026-02", 300, "kWh")], track_excel=True)
+        preview = self.manager.preview_excel_undo()
+        first, second = preview["changes"]
+        self.assertEqual(first["before"]["consumption"], "100")
+        self.assertEqual(first["after"]["consumption"], "200")
+        self.assertIsNone(second["before"])
+        self.assertEqual(self.hass.recorder.monthly("consumption_kwh", "2026-02"), 300)
+        restarted = self.manager_type(self.hass, self.entry)
+        restarted.store.data = deepcopy(self.manager.store.data)
+        self.assertFalse(await restarted.load())
+        self.assertEqual(restarted.preview_excel_undo(), preview)
+        self.assertEqual(await restarted.undo_excel_import(preview["token"]), 2)
+        self.assertNotIn("excel_undo", restarted.store.data)
+        self.assertEqual(restarted.records, [first["before"]])
+        self.assert_months(100, 0)
+        self.assertIsNone(self.hass.recorder.db.execute("SELECT 1 FROM stats WHERE id=?",
+                                                       ("energy_ledger:gas_consumption_kwh",)).fetchone())
+        with self.assertRaisesRegex(ValueError, "undo_unavailable"):
+            await restarted.undo_excel_import(preview["token"])
+
+    async def test_excel_undo_skips_edits_even_if_values_are_later_restored(self):
+        january, december = self.bill("2026-01", 200), self.bill("2025-12", 300)
+        await self.manager.save_records([january, december], track_excel=True)
+        stale = self.manager.preview_excel_undo()
+        await self.save("2026-01", 201)
+        await self.manager.save_record(january)
+        await self.save("2025-11", 777)
+        with self.assertRaisesRegex(ValueError, "undo_changed"):
+            await self.manager.undo_excel_import(stale["token"])
+        preview = self.manager.preview_excel_undo()
+        self.assertEqual(preview["skipped"], 1)
+        self.assertEqual(len(preview["changes"]), 1)
+        self.assertEqual(preview["changes"][0]["after"]["month"], "2025-12")
+        self.assertEqual(await self.manager.undo_excel_import(preview["token"]), 1)
+        self.assertEqual([(row["month"], row["consumption"]) for row in self.manager.records],
+                         [("2025-11", "777"), ("2026-01", "200")])
+
+    async def test_excel_undo_deleted_bill_restores_tombstone(self):
+        await self.save("2026-01", 100)
+        await self.manager.delete_record("gas", "2026-01")
+        original = deepcopy(self.manager.records)
+        await self.manager.save_records([self.bill("2026-01", 200)], track_excel=True)
+        preview = self.manager.preview_excel_undo()
+        self.assertTrue(preview["changes"][0]["before"]["deleted"])
+        await self.manager.undo_excel_import(preview["token"])
+        self.assertEqual(self.manager.records, original)
+        self.assert_months(0, 0)
+
+    async def test_noop_excel_keeps_last_changing_import_and_unrelated_edits_keep_token(self):
+        row = self.bill("2026-01", 200)
+        await self.manager.save_records([row], track_excel=True)
+        preview = self.manager.preview_excel_undo()
+        await self.manager.save_records([row | {"consumption": "200.00", "cost": "2000,00"}],
+                                        track_excel=True)
+        await self.manager.save_record(row | {"consumption": "200.0"})
+        await self.save("2025-12", 77)
+        self.assertEqual(self.manager.preview_excel_undo(), preview)
+        await self.manager.save_records([row | {"consumption": "201"}], track_excel=True)
+        latest = self.manager.preview_excel_undo()
+        self.assertEqual(latest["changes"][0]["before"], preview["changes"][0]["after"])
+        with self.assertRaisesRegex(ValueError, "undo_changed"):
+            await self.manager.undo_excel_import(preview["token"])
+
+    async def test_excel_undo_requires_fresh_review_after_delete_and_cannot_restore_edited_key(self):
+        row = self.bill("2026-01", 200)
+        await self.manager.save_records([row], track_excel=True)
+        preview = self.manager.preview_excel_undo()
+        await self.manager.delete_record("gas", "2026-01")
+        with self.assertRaisesRegex(ValueError, "undo_changed"):
+            await self.manager.undo_excel_import(preview["token"])
+        latest = self.manager.preview_excel_undo()
+        self.assertEqual(latest["changes"], [])
+        self.assertEqual(latest["skipped"], 1)
+        with self.assertRaisesRegex(ValueError, "undo_unavailable"):
+            await self.manager.undo_excel_import(latest["token"])
+
+    async def test_excel_import_undo_and_invalidation_fail_atomically_on_store_failure(self):
+        row = self.bill("2026-01", 200)
+        await self.manager.save_records([row], track_excel=True)
+        token = self.manager.preview_excel_undo()["token"]
+        original = deepcopy(self.manager.store.data)
+        clears = len(self.hass.recorder.clears)
+        for op in (lambda: self.manager.save_record(row | {"cost": "30"}),
+                   lambda: self.manager.save_records([row | {"cost": "31"}], track_excel=True),
+                   lambda: self.manager.undo_excel_import(token)):
+            with self.subTest(operation=op):
+                self.manager.store.swallow_dirty_save_error = True
+                with self.assertRaisesRegex(OSError, "could not be verified"):
+                    await op()
+                self.assertEqual(self.manager.store.data, original)
+                self.assertEqual(self.manager.records, original["records"])
+                self.assertEqual(self.manager.preview_excel_undo(), original["excel_undo"])
+                self.assertEqual(len(self.hass.recorder.clears), clears)
+
+    async def test_undo_commit_survives_projection_error_and_rebuild_removes_old_statistics(self):
+        await self.manager.save_records([self.bill("2026-01", 200)], track_excel=True)
+        token = self.manager.preview_excel_undo()["token"]
+        self.hass.recorder.fail_clear = True
+        with self.assertRaisesRegex(RuntimeError, "clear failed"):
+            await self.manager.undo_excel_import(token)
+        self.assertEqual(self.manager.store.data, {"records": []})
+        self.assertFalse(self.manager.projection_ready)
+        await self.manager.refresh(None)
+        self.assert_months(0, 0)
+        self.assertTrue(self.manager.projection_ready)
 
     async def test_incomplete_month_hour_is_published_on_later_refresh(self):
         self.hass.now = datetime(2026, 2, 1, 0, 30, tzinfo=TZ)

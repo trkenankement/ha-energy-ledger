@@ -219,6 +219,22 @@ class BillingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_storage"):
             ledger.migrate_storage_data(1, 1, {"records": legacy["records"] * 2})
 
+    def test_optional_excel_journal_does_not_block_valid_bills_if_invalid(self):
+        before = self.record()
+        after = self.record(consumption="120")
+        undo = ledger.new_excel_undo([before], [after])
+        data = {"records": [after], "projection_version": 3, "excel_undo": undo}
+        self.assertEqual(ledger.validate_storage_data(data, require_units=True), data)
+        invalid = [None, undo | {"token": "expired"}, undo | {"skipped": -1},
+                   undo | {"changes": undo["changes"] * 2},
+                   undo | {"changes": [{"before": self.record("2026-02"), "after": after}]},
+                   undo | {"changes": [{"before": before, "after": before}]}]
+        for journal in invalid:
+            with self.subTest(journal=journal):
+                self.assertEqual(
+                    ledger.validate_storage_data(data | {"excel_undo": journal}, require_units=True),
+                    {"records": [after], "projection_version": 3})
+
     def test_timezone_checks_full_entry_window(self):
         ledger.validate_timezone(self.now, self.tz)
         with self.assertRaisesRegex(ValueError, "unsupported_timezone"):

@@ -41,14 +41,14 @@ The repository is public, but is not in the default HACS catalogue. Use **HACS �
 
 ## 3. Add or correct a bill
 
-1. Open **Settings → Devices & services → Energy Ledger → Configure → Add / correct bill**.
+1. Open **Settings → Devices & services → Energy Ledger → Configure → Add bill**.
 2. Select the resource, including the billed unit for natural gas, and enter its accounting month as `YYYY-MM`, for example `2026-01`.
 3. Enter the month's consumption and total bill cost. A decimal point or comma is accepted; do not use thousands separators. Values must be between 0 and 1,000,000,000, with at most six decimal places.
 4. Review the new and previous values, then confirm. Closing the form before confirmation does not save the bill.
 
 Use the consumption period, not automatically the payment or due-date month. A bill spanning two months needs an explicit accounting choice; the integration does not infer or prorate it. The current month and previous 119 months can be entered.
 
-To correct a bill, enter the same resource and month again. To remove one, choose **Delete bill**, select the record and confirm. Only Energy Ledger statistics are recalculated; other integrations' history is not changed. A zero-valued deletion marker remains in local storage so old statistics can be overwritten. This is not secure erasure from Recorder history or backups.
+To correct a bill, choose **Edit an existing bill**, select its resource and month, then change the prefilled values. Review the change before saving. To remove one, choose **Delete bill**, select the record and confirm. Only Energy Ledger statistics are recalculated; other integrations' history is not changed. A zero-valued deletion marker remains in local storage so old statistics can be overwritten. This is not secure erasure from Recorder history or backups.
 
 Changed bills are saved first, then the integration’s owned statistics are cleared and rebuilt from the complete ledger. This removes stale hourly totals and former baseline points. An interrupted rebuild remains marked as pending in storage and is retried after startup or at the next hourly refresh. A repeated, identical bill does not trigger a rebuild.
 
@@ -57,6 +57,8 @@ Changed bills are saved first, then the integration’s owned statistics are cle
 In Configure, choose **Upload an Excel workbook**. Use the first visible sheet with **Kind | Month | Unit | Consumption | Cost** as headers (Turkish headers are also supported). Use `electricity`, `gas`, or `water` for Kind and `YYYY-MM` for Month. Save as `.xlsx` without formulas, macros or external links. At most 360 bills and a 2 MiB workbook are accepted. Formulas in the imported sheet are rejected; other sheets are not imported. Review old and new values before confirming; records omitted from the workbook remain unchanged.
 
 Download the [blank Excel template](examples/fatura-sablonu.xlsx). The template is Turkish; the first sheet is the input grid.
+
+Use **Undo last Excel import** to review and reverse the most recent Excel import that changed the ledger. It restores prior values and removes newly added bills only where no later edit superseded the import. It survives a restart, and does not apply to text imports. It stores only one undo step, in the same private ledger storage. Imports made before 0.6.1 are not undoable from this menu.
 
 Alternatively, choose **Paste a batch** and paste semicolon-separated rows with the exact header `kind;month;unit;consumption;cost`. Use `electricity` with `kWh`, `gas` with `kWh` or `m3`/`m³`, and `water` with `m3`/`m³`. Costs use the currency selected at setup. Decimal commas are accepted.
 

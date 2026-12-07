@@ -41,14 +41,14 @@ Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yo
 
 ## 3. Fatura ekleme ve düzeltme
 
-1. **Ayarlar → Cihazlar ve hizmetler → Fatura Defteri (Energy Ledger) → Yapılandır → Fatura ekle / düzelt** yolunu izleyin.
+1. **Ayarlar → Cihazlar ve hizmetler → Fatura Defteri (Energy Ledger) → Yapılandır → Fatura ekle** yolunu izleyin.
 2. Kaynağı (doğal gaz için faturadaki birimi) ve muhasebe ayını `YYYY-MM` biçiminde girin: örneğin `2026-01`.
 3. Aylık tüketim ve toplam fatura tutarını yazın. Ondalık virgül veya nokta kullanılabilir; binlik ayırıcı kullanmayın. Değerler 0–1.000.000.000 arasında, en fazla altı ondalık basamaklı olmalıdır.
 4. Yeni/eski değerleri inceleyip onaylayın. Onaylamadan formu kapatmak kaydetmez.
 
 Ödeme/vade ayını otomatik olarak tüketim ayı kabul etmeyin. İki aya yayılan fatura için muhasebe ayını sizin seçmeniz gerekir; entegrasyon dönem tahmini veya orantılı dağıtım yapmaz. Bu ay ve önceki 119 ay girilebilir.
 
-Düzeltmek için aynı kaynağı ve ayı tekrar girin. Silmek için **Fatura sil** menüsünden kaydı seçip onaylayın. Yalnız Energy Ledger istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değiştirilmez. Eski istatistikleri sıfırlamak için yerelde sıfır değerli silme işareti tutulur. Bu işlem Recorder geçmişi veya yedeklerden güvenli veri imhası değildir.
+Düzeltmek için **Mevcut faturayı düzenle** bölümünden türü ve ayı seçin. Dolu gelen alanlardan yalnız gerekli olanları değiştirip önizlemeyi onaylayın. Silmek için **Fatura sil** menüsünden kaydı seçip onaylayın. Yalnız Energy Ledger istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değiştirilmez. Eski istatistikleri sıfırlamak için yerelde sıfır değerli silme işareti tutulur. Bu işlem Recorder geçmişi veya yedeklerden güvenli veri imhası değildir.
 
 Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun kendi istatistikleri temizlenip tüm defterden yeniden oluşturulur. Böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Yarım kalan işlem depoda bekliyor olarak işaretlenir; açılıştan sonra veya sonraki saatlik kontrolde yeniden denenir. Aynı faturanın değişmeden tekrar girilmesi yeniden oluşturmayı tetiklemez.
 
@@ -57,6 +57,8 @@ Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun ke
 Yapılandır menüsünde **Excel dosyası yükle** seçin. İlk görünür sayfada başlıklar **Tür | Dönem | Birim | Tüketim | Tutar** (veya İngilizce `kind | month | unit | consumption | cost`). Kaynak değerleri `electricity`, `gas`, `water`; dönem `YYYY-MM`. Dosya `.xlsx` olmalı; formül, makro veya dış bağlantı kullanmayın. En fazla 360 fatura ve 2 MiB dosya kabul edilir. Aktarılan sayfadaki formüller reddedilir; diğer sayfalar içe alınmaz. Mevcut kayıtların önceki/yeni değerlerini önizleyip onaylayın; aktarımda yer almayan kayıtlar korunur.
 
 [Boş Excel şablonunu](examples/fatura-sablonu.xlsx) indirip ilk sayfayı doldurabilirsiniz. Tür sütunu Elektrik, Doğal Gaz ve Su değerlerini de kabul eder.
+
+**Son Excel aktarımını geri al**, defteri değiştiren son Excel işlemini önizleyip geri alır. Eski değerleri döndürür, yeni eklenen kayıtları kaldırır ve sonradan düzenlenmiş faturaları korur. HA yeniden başlasa da çalışır. Yalnız bir adım saklanır; metinden toplu aktarım ve 0.6.1’den önceki aktarımlar için geçerli değildir.
 
 Alternatif olarak **Metinden toplu aktar** seçip noktalı virgülle ayrılmış satırları yapıştırın. Başlık tam olarak `kind;month;unit;consumption;cost` olmalıdır. `electricity` için `kWh`, `gas` için faturadaki `kWh` veya `m3`/`m³`, `water` için `m3`/`m³` kullanın. Tutarlar kurulumda seçilen para birimindedir. Ondalık virgül kabul edilir.
 
