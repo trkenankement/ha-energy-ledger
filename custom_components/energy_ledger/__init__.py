@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder import get_instance
+from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
@@ -274,7 +275,14 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if migration_needed:
-        entry.async_on_unload(async_at_started(hass, manager.migrate_projection))
+        @callback
+        def start_migration(_hass):
+            # Tied to the entry so that an unload cancels it: a reload must not
+            # leave an old manager rebuilding the same statistics as the new one.
+            entry.async_create_background_task(
+                hass, manager.migrate_projection(hass), f"{DOMAIN} statistics migration")
+
+        entry.async_on_unload(async_at_started(hass, start_migration))
     entry.async_on_unload(async_track_time_change(hass, manager.refresh, minute=5, second=0))
     return True
 

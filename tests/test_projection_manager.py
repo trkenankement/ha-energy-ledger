@@ -128,6 +128,7 @@ def component_namespace(hass, extra=None):
         node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))], type_ignores=[])
     namespace = {
         "asyncio": asyncio, "deepcopy": deepcopy, "partial": partial, "ZoneInfo": ZoneInfo,
+        "callback": lambda function: function,
         "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
         "get_instance": lambda _hass: hass.recorder,
         "async_add_external_statistics": hass.recorder.import_statistics,
