@@ -11,7 +11,7 @@ Elektrik, doğal gaz ve su faturalarınızı Home Assistant içinde aylık olara
 1. **HACS**'ta sağ üstteki **⋮** menüsünden **Özel depolar**'ı açın, `https://github.com/trkenankement/ha-energy-ledger` adresini yazın, **Tür: Integration** seçip ekleyin.
 2. HACS'ta **Energy Ledger**'ı açın ve **İndir**'e basın.
 3. Home Assistant'ı yeniden başlatın.
-4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Fatura Defteri** yolunu izleyin ve faturalarınızdaki para birimini seçin.
+4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle** ile **Energy Ledger**'ı arayıp açın (kurulduktan sonra Türkçe arayüzde «Fatura Defteri» adıyla görünür) ve faturalarınızdaki para birimini seçin.
 5. **Fatura Defteri → Yapılandır → Fatura ekle** (veya **Excel dosyasından aktar**) ile faturalarınızı girin; ardından [Sonuçları görme](#4-sonuçları-görme) bölümündeki gibi Enerji panosuna bağlayın.
 
 Gereksinimler: Home Assistant 2026.10 veya üzeri, etkin Recorder ve tam saatlik UTC farkı kullanan bir saat dilimi. Kurmadan veya güncellemeden önce tam yedek alın.
@@ -41,7 +41,7 @@ Depo herkese açıktır, ancak HACS'ın varsayılan kataloğunda değildir; [Hı
 1. [ha-energy-ledger](https://github.com/trkenankement/ha-energy-ledger) deposundan kaynak dosyalarını indirin.
 2. `custom_components/energy_ledger` klasörünü yapısını koruyarak `/config/custom_components/` içine kopyalayın.
 3. Home Assistant'ı yeniden başlatın.
-4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Fatura Defteri** yolundan para birimini seçin.
+4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle** ile **Energy Ledger**'ı arayıp açın ve para birimini seçin (kurulduktan sonra Türkçe arayüzde «Fatura Defteri» adıyla görünür).
 
 ## 3. Fatura ekleme, düzeltme ve aktarma
 
@@ -90,7 +90,7 @@ Kaydetmeden önce tüm satırlar doğrulanır; aynı aktarımda aynı tür ve d�
 
 ## 4. Sonuçları görme
 
-Faturayı kaydettikten sonra Recorder kuyruğunun işlenmesini bekleyin. **Ayarlar → Panolar → Enerji** içinde her kaynak için şu istatistikleri seçin:
+Faturayı kaydettikten sonra Recorder kuyruğunun işlenmesini bekleyin. **Ayarlar → Kontrol panelleri → Enerji** içinde her kaynak için şu istatistikleri seçin:
 
 | Tür | Tüketim istatistiği | Tutar istatistiği |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini kendiliğinden silme
 - İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır.
 - Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için defterin ayrıca 10.000 kayıtlık bir güvenlik sınırı vardır.
 - Boş defterdeki sıfır toplam evin hiç tüketmediğini göstermez.
-- Fatura dosyası okunamazsa kurulum durur ve **Ayarlar → Onarımlar** dosyanın değiştirilmediğini açıklar. Dosyayı sorundan önce alınmış bir yedekten geri yükleyin veya dosyayı yazan sürümü yeniden kurun; entegrasyon dosyanın yerine hiçbir zaman boş bir defter yazmaz.
+- Fatura dosyası okunabiliyor ama içeriği tanınmıyorsa kurulum durur ve **Ayarlar → Onarımlar** dosyanın değiştirilmediğini açıklar; entegrasyon bu dosyanın üzerine boş bir defter yazmaz. Dosya JSON olarak hiç okunamıyorsa Home Assistant onu kendisi `.corrupt.<zaman>` uzantısıyla yeniden adlandırır ve defter boş açılır; faturalarınız o dosyada kalır. Her iki durumda da dosyayı sorundan önce alınmış bir yedekten geri yükleyin.
 - İstatistikler görünmüyorsa faturanın onaylandığını ve Recorder'ın çalıştığını kontrol edin; HA günlüğünde `energy_ledger` arayın. Başarısız bir yeniden oluşturma her saat yeniden denenir. Sorun ararken çalışan diğer Enerji kaynaklarını değiştirmeyin.
 
 ## 7. Yükseltme notları

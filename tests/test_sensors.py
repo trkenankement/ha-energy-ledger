@@ -71,7 +71,7 @@ class SensorTests(IsolatedAsyncioTestCase):
                          ({("energy_ledger", "abc")}, "service", "ledger"))
         for entity in self.entities:
             precision = getattr(entity, "_attr_suggested_display_precision", None)
-            self.assertEqual(precision, 2 if entity.metric == "cost" else None)
+            self.assertEqual(precision, 2 if entity.metric == "cost" else 1)
 
     def test_values_follow_active_bills_per_unit(self):
         values = {entity._attr_translation_key: entity.native_value for entity in self.entities}

@@ -36,7 +36,10 @@ class BillSensor(SensorEntity):
         elif metric == GAS_ENERGY_METRIC:
             self._attr_native_unit_of_measurement = GAS_ENERGY_UNIT
             self._attr_device_class = SensorDeviceClass.ENERGY
+            self._attr_suggested_display_precision = 1
         else:
+            # Excel imports keep six decimals; the UI shows one by default.
+            self._attr_suggested_display_precision = 1
             self._attr_native_unit_of_measurement = KINDS[kind]
             self._attr_device_class = {
                 "electricity": SensorDeviceClass.ENERGY,

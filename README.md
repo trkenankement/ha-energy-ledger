@@ -166,7 +166,7 @@ Removing the integration does not automatically purge its stored bills or Record
 - Statistics use sparse cumulative points at the baseline, each bill month and the latest completed hour.
 - A single import is limited to 360 rows. The ledger has a separate 10,000-record safety limit so the rolling 120-month entry window does not expire older valid records.
 - Empty summary totals describe an empty ledger, not proof of zero household usage.
-- If the bill file cannot be read, setup stops and **Settings → Repairs** explains that the file was not changed. Restore it from a backup made before the problem or reinstall the release that wrote it; the integration never replaces it with an empty ledger.
+- If the bill file can be read but its content is not recognised, setup stops and **Settings → Repairs** explains that the file was not changed; the integration does not write an empty ledger over it. If the file is not valid JSON at all, Home Assistant itself renames it with a `.corrupt.<time>` suffix and the ledger opens empty; your bills stay in that file. In both cases, restore the file from a backup made before the problem.
 - If statistics do not appear, check that a bill was confirmed and Recorder is running, and look for `energy_ledger` in the Home Assistant log. A failed rebuild is retried hourly. Do not replace unrelated working Energy sources while troubleshooting.
 
 ## 7. Upgrade notes
