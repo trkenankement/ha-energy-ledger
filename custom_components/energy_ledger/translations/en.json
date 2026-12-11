@@ -127,5 +127,16 @@
       "undo_changed": "The import or its records changed while you were reviewing it. Reopen Undo to review again.",
       "write_unverified": "The write could not be verified. Check the current records before trying again."
     }
+  },
+  "exceptions": {
+    "corrupt_storage": {
+      "message": "The bill file {path} could not be read. It was not changed; see Settings > Repairs."
+    }
+  },
+  "issues": {
+    "corrupt_storage": {
+      "title": "Energy Ledger cannot read its bill file",
+      "description": "The bill file `{path}` could not be read, or it holds data this version does not recognise. Energy Ledger did not change or overwrite it, and your Energy statistics were not removed.\n\nRestore the file from a backup made before the problem, or reinstall the release that last wrote it, then restart Home Assistant."
+    }
   }
 }

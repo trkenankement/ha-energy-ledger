@@ -118,9 +118,14 @@ class HassDouble:
 
 
 def manager_class(hass):
-    # Compile the actual classes rather than copying manager behavior into tests.
+    return component_namespace(hass)["LedgerManager"]
+
+
+def component_namespace(hass, extra=None):
+    # Compile the actual classes and functions rather than copying behavior into tests.
     source = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
-    classes = ast.Module(body=[node for node in source.body if isinstance(node, ast.ClassDef)], type_ignores=[])
+    classes = ast.Module(body=[node for node in source.body if isinstance(
+        node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))], type_ignores=[])
     namespace = {
         "asyncio": asyncio, "deepcopy": deepcopy, "partial": partial, "ZoneInfo": ZoneInfo,
         "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
@@ -132,8 +137,9 @@ def manager_class(hass):
     }
     namespace.update({name: value for name, value in vars(ledger).items() if not name.startswith("_")})
     namespace.update({name: value for name, value in vars(const).items() if name.isupper()})
+    namespace.update(extra or {})
     exec(compile(classes, str(COMPONENT / "__init__.py"), "exec"), namespace)
-    return namespace["LedgerManager"]
+    return namespace
 
 
 class EntryDouble(SimpleNamespace):
@@ -575,6 +581,116 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         await self.manager.refresh(None)
         self.hass.recorder.flush()
         self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), 100)
+
+
+class HomeAssistantErrorDouble(Exception):
+    pass
+
+
+class ConfigEntryErrorDouble(HomeAssistantErrorDouble):
+    def __init__(self, *, translation_domain, translation_key, translation_placeholders):
+        super().__init__(translation_key)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
+
+
+class IssueRegistryDouble:
+    IssueSeverity = SimpleNamespace(ERROR="error")
+
+    def __init__(self):
+        self.issues = {}
+
+    def async_create_issue(self, _hass, domain, issue_id, **kwargs):
+        self.issues[(domain, issue_id)] = kwargs
+
+    def async_delete_issue(self, _hass, domain, issue_id):
+        self.issues.pop((domain, issue_id), None)
+
+
+class SetupTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.hass = HassDouble()
+        self.hass.data = {}
+        self.hass.config_entries = SimpleNamespace(async_forward_entry_setups=self.forward)
+        self.forwarded = []
+        self.ir = IssueRegistryDouble()
+        self.saves = []
+        stores = []
+
+        class RecordingStore(StoreDouble):
+            def __init__(store, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                stores.append(store)
+
+            async def async_save(store, data):
+                self.saves.append(deepcopy(data))
+                await super().async_save(data)
+
+        self.stores = stores
+        self.namespace = component_namespace(self.hass, {
+            "Store": RecordingStore, "ir": self.ir,
+            "ConfigEntryError": ConfigEntryErrorDouble, "HomeAssistantError": HomeAssistantErrorDouble,
+            "async_at_started": lambda _hass, _callback: (lambda: None),
+            "async_track_time_change": lambda _hass, _callback, **_kw: (lambda: None),
+        })
+        self.entry = EntryDouble(entry_id="synthetic", data={"timezone": "Europe/Istanbul", "currency": "TRY"},
+                                 async_on_unload=lambda _remove: None)
+
+    async def forward(self, entry, platforms):
+        self.forwarded.append(platforms)
+
+    async def setup(self, stored):
+        original = self.namespace["LedgerManager"].load
+
+        async def load(manager):
+            manager.store.data = deepcopy(stored)
+            return await original(manager)
+
+        self.namespace["LedgerManager"].load = load
+        try:
+            return await self.namespace["async_setup_entry"](self.hass, self.entry)
+        finally:
+            self.namespace["LedgerManager"].load = original
+
+    async def test_corrupt_storage_fails_setup_with_repair_and_is_never_overwritten(self):
+        corrupt = {"records": [{"kind": "gas", "month": "2026-13", "unit": "m³",
+                                "consumption": "1", "cost": "2"}]}
+        with self.assertRaises(ConfigEntryErrorDouble) as raised:
+            await self.setup(corrupt)
+        error = raised.exception
+        self.assertEqual((error.translation_domain, error.translation_key), ("energy_ledger", "corrupt_storage"))
+        self.assertEqual(error.translation_placeholders, {"path": ".storage/energy_ledger.synthetic"})
+        issue = self.ir.issues[("energy_ledger", "corrupt_storage_synthetic")]
+        self.assertEqual((issue["translation_key"], issue["is_fixable"], issue["severity"]),
+                         ("corrupt_storage", False, "error"))
+        self.assertEqual(issue["translation_placeholders"], error.translation_placeholders)
+        self.assertEqual(self.saves, [])
+        self.assertEqual(self.stores[-1].data, corrupt)
+        self.assertEqual(self.forwarded, [])
+        self.assertNotIn("energy_ledger", self.hass.data)
+
+    async def test_unreadable_file_and_unknown_version_are_reported_the_same_way(self):
+        for failure in (HomeAssistantErrorDouble("JSON decode"), NotImplementedError("version")):
+            with self.subTest(failure=failure):
+                async def broken(_store, failure=failure):
+                    raise failure
+                original = StoreDouble.async_load
+                StoreDouble.async_load = broken
+                try:
+                    with self.assertRaises(ConfigEntryErrorDouble):
+                        await self.namespace["async_setup_entry"](self.hass, self.entry)
+                finally:
+                    StoreDouble.async_load = original
+                self.assertIn(("energy_ledger", "corrupt_storage_synthetic"), self.ir.issues)
+                self.assertEqual(self.saves, [])
+
+    async def test_repaired_file_sets_up_and_clears_the_repair(self):
+        with self.assertRaises(ConfigEntryErrorDouble):
+            await self.setup({"records": "broken"})
+        self.assertTrue(await self.setup({"records": [], "projection_version": const.PROJECTION_VERSION}))
+        self.assertEqual(self.ir.issues, {})
+        self.assertEqual(self.forwarded, [const.PLATFORMS])
 
 
 if __name__ == "__main__":

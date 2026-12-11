@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder import get_instance
+from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_change
@@ -246,9 +248,25 @@ class LedgerManager:
                                   "at the next hourly refresh. Saved bills are not affected")
 
 
+def _storage_issue_id(entry):
+    return f"corrupt_storage_{entry.entry_id}"
+
+
 async def async_setup_entry(hass, entry):
     manager = LedgerManager(hass, entry)
-    migration_needed = await manager.load()
+    placeholders = {"path": f".storage/{DOMAIN}.{entry.entry_id}"}
+    try:
+        migration_needed = await manager.load()
+    except (ValueError, HomeAssistantError, NotImplementedError) as err:
+        # Never fall back to an empty ledger: the next save would overwrite
+        # the user's bills. Leave the file untouched and explain in Repairs.
+        ir.async_create_issue(
+            hass, DOMAIN, _storage_issue_id(entry), is_fixable=False,
+            severity=ir.IssueSeverity.ERROR, translation_key="corrupt_storage",
+            translation_placeholders=placeholders)
+        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="corrupt_storage",
+                               translation_placeholders=placeholders) from err
+    ir.async_delete_issue(hass, DOMAIN, _storage_issue_id(entry))
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if migration_needed:

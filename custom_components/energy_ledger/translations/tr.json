@@ -127,5 +127,16 @@
       "undo_changed": "Aktarım veya ilgili kayıtlar inceleme sırasında değişti. Geri alma işlemini yeniden açın.",
       "write_unverified": "Kayıt işlemi doğrulanamadı. Tekrar denemeden önce güncel faturaları kontrol edin."
     }
+  },
+  "exceptions": {
+    "corrupt_storage": {
+      "message": "{path} fatura dosyası okunamadı. Dosya değiştirilmedi; Ayarlar > Onarımlar bölümüne bakın."
+    }
+  },
+  "issues": {
+    "corrupt_storage": {
+      "title": "Fatura Defteri fatura dosyasını okuyamıyor",
+      "description": "`{path}` fatura dosyası okunamadı ya da bu sürümün tanımadığı veriler içeriyor. Fatura Defteri dosyayı değiştirmedi, üzerine yazmadı; Enerji istatistikleriniz de silinmedi.\n\nDosyayı sorundan önce alınmış bir yedekten geri yükleyin ya da dosyayı en son yazan sürümü yeniden kurun, ardından Home Assistant'ı yeniden başlatın."
+    }
   }
 }

@@ -1,6 +1,7 @@
 """Packaging and no-network boundaries; not a live HA acceptance test."""
 import ast
 import json
+import re
 import struct
 import zlib
 from pathlib import Path
@@ -61,6 +62,15 @@ class ContractTests(unittest.TestCase):
         strings = json.loads((COMPONENT / "strings.json").read_text())
         translated = set(strings["config"]["step"]) | set(strings["options"]["step"])
         self.assertEqual(steps, translated)
+
+    def test_setup_errors_and_repairs_are_translated(self):
+        source = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+        for path in (COMPONENT / "strings.json", *(COMPONENT / "translations").glob("*.json")):
+            strings = json.loads(path.read_text(encoding="utf-8"))
+            for key in set(re.findall(r'translation_key="([a-z_]+)"', source)):
+                with self.subTest(path=path.name, key=key):
+                    self.assertIn("{path}", strings["exceptions"][key]["message"])
+                    self.assertIn("{path}", strings["issues"][key]["description"])
 
     def test_english_source_and_translation_are_identical(self):
         read = lambda p: json.loads(p.read_text(encoding="utf-8"))

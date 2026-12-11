@@ -4,6 +4,7 @@
 
 - A Recorder error or timeout after a bill was saved no longer shows "could not be verified" or "Unknown error". Statistics are rebuilt in the background and retried hourly; only a real Store write problem reports "write could not be verified", in every confirmation step.
 - Every save is read back and verified, not only saves that involve an Excel undo journal.
+- An unreadable or unrecognised bill file stops setup with a translated error and a Repairs issue that explains the file was not changed. The file is never replaced with an empty ledger.
 
 ## 0.6.1
 
