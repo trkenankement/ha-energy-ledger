@@ -14,6 +14,19 @@ MAX_IMPORT_RECORDS = MAX_MONTHS * len(KINDS)
 MAX_STORED_RECORDS = 10_000
 
 
+class ImportRowError(ValueError):
+    """An import problem tied to a source row and, if known, a field.
+
+    ``str(err)`` is the form error key (import_cell, import_row, import_header
+    or invalid_workbook); ``reason`` is a short code the form explains.
+    """
+
+    def __init__(self, code, *, reason=None, row=None, field=None, column=None):
+        super().__init__(code)
+        self.code, self.reason, self.row = code, reason, row
+        self.field, self.column = field, column
+
+
 class LedgerWriteUnverified(Exception):
     """The ledger file may not hold the confirmed change; memory was not updated.
 
@@ -22,8 +35,15 @@ class LedgerWriteUnverified(Exception):
     """
 
 
-def parse_import(text, now, tz):
-    """Parse bounded, explicitly unit-labelled semicolon-separated input."""
+_ERROR_FIELDS = {"invalid_period": "month", "invalid_unit": "unit"}
+
+
+def parse_import(text, now, tz, *, source_rows=None):
+    """Parse bounded, explicitly unit-labelled semicolon-separated input.
+
+    Row errors name the line of the pasted text, or ``source_rows[i]`` (the
+    workbook row) for the i-th record when the text came from Excel.
+    """
     if not isinstance(text, str) or not text.strip() or len(text) > 65536:
         raise ValueError("invalid_import")
     try:
@@ -35,16 +55,31 @@ def parse_import(text, now, tz):
         for fields in reader:
             if not fields or all(not field.strip() for field in fields):
                 continue
-            if len(fields) != 5 or len(rows) >= MAX_IMPORT_RECORDS:
-                raise ValueError("invalid_import")
+            line = source_rows[len(rows)] if source_rows is not None else reader.line_num
+            if len(fields) != 5:
+                raise ImportRowError("import_row", reason="field_count", row=line)
+            if len(rows) >= MAX_IMPORT_RECORDS:
+                raise ImportRowError("import_row", reason="too_many_rows", row=line)
             kind, month, unit, consumption, cost = (f.strip() for f in fields)
             if kind not in KINDS:
-                raise ValueError("invalid_unit")
-            row = validate_record(dict(kind=kind, month=month, unit=unit,
-                                       consumption=consumption, cost=cost), now, tz)
+                raise ImportRowError("import_cell", reason="invalid_kind", row=line, field="kind")
+            try:
+                row = validate_record(dict(kind=kind, month=month, unit=unit,
+                                           consumption=consumption, cost=cost), now, tz)
+            except ValueError as err:
+                code = str(err)
+                if code == "invalid_amount":
+                    field = "cost"
+                    try:
+                        amount(consumption)
+                    except ValueError:
+                        field = "consumption"
+                elif (field := _ERROR_FIELDS.get(code)) is None:
+                    raise ImportRowError("import_row", reason=code, row=line) from err
+                raise ImportRowError("import_cell", reason=code, row=line, field=field) from err
             key = (kind, month)
             if key in seen:
-                raise ValueError("duplicate_record")
+                raise ImportRowError("import_row", reason="duplicate_record", row=line)
             seen.add(key)
             rows.append(row)
     except csv.Error as err:

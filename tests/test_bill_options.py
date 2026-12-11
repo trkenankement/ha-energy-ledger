@@ -62,9 +62,13 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         def parse(path):
             self.assertTrue(self.executor)
             self.assertEqual(path, Path("fixture.xlsx"))
+            if isinstance(self.contents, Exception):
+                raise self.contents
             if self.contents is None:
                 raise ValueError("invalid workbook")
-            return self.contents
+            rows = list(range(2, 2 + self.contents.count("\n") - 1))
+            return SimpleNamespace(text=self.contents, rows=rows, columns=dict(zip(
+                ("kind", "month", "unit", "consumption", "cost"), "ABCDE")))
 
         async def schedule(func, *args):
             self.executor = True
@@ -81,7 +85,7 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         pseudo_package.__path__ = [str(COMPONENT)]
         mocks = {
             "bill_options_test": pseudo_package,
-            "bill_options_test.xlsx_import": SimpleNamespace(parse_xlsx=parse),
+            "bill_options_test.xlsx_import": SimpleNamespace(read_xlsx=parse),
             "homeassistant": SimpleNamespace(config_entries=SimpleNamespace(ConfigFlow=Flow, OptionsFlow=Flow)),
             "homeassistant.components.file_upload": SimpleNamespace(process_uploaded_file=upload),
             "homeassistant.core": SimpleNamespace(callback=lambda fn: fn),
@@ -130,6 +134,34 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         missing = await self.flow.async_step_import_excel({"workbook": "missing-private-id"})
         self.assertEqual(missing["errors"], {"base": "invalid_workbook"})
         self.assertNotIn("missing-private-id", repr(missing))
+        self.manager.save_records.assert_not_awaited()
+
+    async def test_import_errors_name_row_column_and_reason(self):
+        self.contents = ("kind;month;unit;consumption;cost\ngas;2026-11;kWh;224,67;351\n"
+                         "water;2026-10;m3;1.234,5;90\n")
+        for lang, expected in (("en", {"row": "3", "column": "Consumption (D)", "reason": "enter a valid number"}),
+                               ("tr", {"row": "3", "column": "Tüketim (D)", "reason": "geçerli bir sayı"})):
+            self.flow.hass.config.language = lang
+            with self.subTest(lang=lang):
+                form = await self.flow.async_step_import_excel({"workbook": "fixture"})
+                self.assertEqual(form["errors"], {"base": "import_cell"})
+                values = form["description_placeholders"]
+                self.assertEqual((values["row"], values["column"]), (expected["row"], expected["column"]))
+                self.assertTrue(values["reason"].startswith(expected["reason"]), values["reason"])
+
+        class CellError(ValueError):
+            code, reason, row, column, field = "import_cell", "formula", 7, "E", "cost"
+        self.contents = CellError("import_cell")
+        form = await self.flow.async_step_import_excel({"workbook": "fixture"})
+        self.assertEqual(form["errors"], {"base": "import_cell"})
+        self.assertEqual(form["description_placeholders"]["column"], "Tutar (E)")
+        self.assertIn("formül", form["description_placeholders"]["reason"])
+        text = await self.flow.async_step_import({"bills": "kind;month;unit;consumption;cost\n"
+                                                            "gas;2026-11;kWh;1;2\ngas;2026-11;kWh;3;4"})
+        self.assertEqual(text["errors"], {"base": "import_row"})
+        self.assertEqual(text["description_placeholders"]["row"], "3")
+        header = await self.flow.async_step_import({"bills": "wrong;header\n"})
+        self.assertEqual((header["errors"], header["description_placeholders"]), ({"base": "invalid_import"}, {}))
         self.manager.save_records.assert_not_awaited()
 
     async def test_existing_bill_review_and_stale_guard(self):

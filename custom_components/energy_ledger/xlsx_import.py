@@ -1,6 +1,7 @@
 """Read a bounded, data-only Excel workbook locally, using only the standard library."""
 from __future__ import annotations
 
+from collections import namedtuple
 import csv
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -45,8 +46,30 @@ _XML_DANGEROUS = re.compile(rb"<!\s*(?:doctype|entity)", re.IGNORECASE)
 _EXTERNAL_TARGET = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
 
 
+XlsxTable = namedtuple("XlsxTable", "text rows columns")
+XlsxTable.__doc__ = """Canonical CSV, its workbook row numbers and the letter of each field."""
+
+
 class InvalidWorkbook(ValueError):
-    """A workbook is invalid or exceeds the supported import format."""
+    """A workbook is invalid or exceeds the supported import format.
+
+    Mirrors ledger.ImportRowError: ``code`` is the form error key, ``reason``
+    a short code, ``row``/``column`` the workbook cell and ``field`` the
+    ledger field of that column once the header is known.
+    """
+
+    def __init__(self, code="invalid_workbook", *, reason=None, row=None, column=None, field=None):
+        super().__init__(code)
+        self.code, self.reason, self.row = code, reason, row
+        self.column, self.field = column, field
+
+
+class _CellProblem(Exception):
+    """A single cell cannot be used; _export adds its row and column."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _reject():
@@ -166,7 +189,7 @@ def _string(element):
             parts.extend(node.text or "" for node in child.findall(f"{_NS}t"))
     text = "".join(parts).strip()
     if len(text) > _MAX_TEXT or any(ord(char) < 32 for char in text):
-        _reject()
+        raise _CellProblem("invalid_text")
     return text
 
 
@@ -176,7 +199,10 @@ def _shared_strings(archive, names):
     root = _xml(archive, "xl/sharedStrings.xml")
     if root.tag != f"{_NS}sst" or len(root) > _MAX_SHARED:
         _reject()
-    return [_string(item) for item in root if item.tag == f"{_NS}si"]
+    try:
+        return [_string(item) for item in root if item.tag == f"{_NS}si"]
+    except _CellProblem:
+        _reject()
 
 
 def _date_styles(archive, names):
@@ -203,13 +229,13 @@ def _date_styles(archive, names):
 
 def _typed_value(cell, strings):
     if cell.find(f"{_NS}f") is not None:
-        _reject()
+        raise _CellProblem("formula")
     cell_type = cell.get("t", "n")
     if cell_type == "inlineStr":
         return _string(cell.find(f"{_NS}is")), "text"
     value = (cell.findtext(f"{_NS}v") or "").strip()
     if len(value) > _MAX_TEXT or any(ord(char) < 32 for char in value):
-        _reject()
+        raise _CellProblem("invalid_text")
     if cell_type == "s":
         if not re.fullmatch(r"[0-9]{1,5}", value) or int(value) >= len(strings):
             _reject()
@@ -217,7 +243,7 @@ def _typed_value(cell, strings):
     if cell_type == "str":
         return value, "text"
     if cell_type not in ("n", "d"):
-        _reject()
+        raise _CellProblem("unsupported_cell")
     return value, cell_type
 
 
@@ -226,8 +252,11 @@ def _period(value, typ, style, date_styles, date1904):
         return value
     if typ == "d":
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T00:00:00(?:\.0+)?)?", value):
-            _reject()
-        return date.fromisoformat(value[:10]).isoformat()[:7]
+            raise _CellProblem("invalid_period")
+        try:
+            return date.fromisoformat(value[:10]).isoformat()[:7]
+        except ValueError as err:
+            raise _CellProblem("invalid_period") from err
     if typ == "n" and style in date_styles and re.fullmatch(r"[0-9]{1,7}(?:\.0+)?", value):
         serial = int(Decimal(value))
         if date1904 and serial <= 2_957_003:
@@ -236,7 +265,7 @@ def _period(value, typ, style, date_styles, date1904):
             # Excel's 1900 date system incorrectly treats 1900 as a leap year.
             epoch = date(1899, 12, 31) if serial < 60 else date(1899, 12, 30)
             return (epoch + timedelta(days=serial)).isoformat()[:7]
-    _reject()
+    raise _CellProblem("invalid_period")
 
 
 def _amount(value, typ):
@@ -246,7 +275,7 @@ def _amount(value, typ):
         number = Decimal(value)
         if number.is_finite() and 0 <= number <= 1_000_000_000:
             return format(number, "f").rstrip("0").rstrip(".") if number.as_tuple().exponent < 0 else format(number, "f")
-    _reject()
+    raise _CellProblem("invalid_amount")
 
 
 def _export(sheet, strings, date_styles, date1904):
@@ -257,7 +286,8 @@ def _export(sheet, strings, date_styles, date1904):
     writer = csv.writer(output, delimiter=";", lineterminator="\n")
     writer.writerow(_HEADER)
     fields = None
-    count = 0
+    letters = {}
+    source_rows = []
     last_row = 0
     for row in data:
         row_number = row.get("r", "")
@@ -266,6 +296,12 @@ def _export(sheet, strings, date_styles, date1904):
         if not last_row < int(row_number) <= 1_048_576:
             _reject()
         last_row = int(row_number)
+        by_letter = dict(zip("ABCDE", fields)) if fields else {}
+
+        def problem(reason, column, *, number=last_row, by_letter=by_letter):
+            return InvalidWorkbook("import_cell", reason=reason, row=number,
+                                   column=column, field=by_letter.get(column))
+
         cells = {}
         seen_cells = set()
         for cell in row:
@@ -273,10 +309,13 @@ def _export(sheet, strings, date_styles, date1904):
             if cell.tag != f"{_NS}c" or not ref or ref[2] != row_number or ref[1] in seen_cells:
                 _reject()
             seen_cells.add(ref[1])
-            value, typ = _typed_value(cell, strings)
+            try:
+                value, typ = _typed_value(cell, strings)
+            except _CellProblem as err:
+                raise problem(err.reason, ref[1]) from None
             if ref[1] not in ("A", "B", "C", "D", "E"):
                 if value:
-                    _reject()
+                    raise problem("outside_columns", ref[1])
                 # Keep extra empty, formatted cells outside the data columns out
                 # of the table; they are common in hand-edited workbooks.
                 continue
@@ -287,28 +326,49 @@ def _export(sheet, strings, date_styles, date1904):
         if fields is None:
             fields = [_HEADERS.get(_normal(value)) for value, _, _ in values]
             if set(fields) != set(_HEADER):
-                _reject()
+                raise InvalidWorkbook("import_header", row=last_row)
+            letters = {field: letter for letter, field in zip("ABCDE", fields)}
             continue
-        count += 1
-        if count > _MAX_ROWS or not all(value for value, _, _ in values):
-            _reject()
+        if len(source_rows) >= _MAX_ROWS:
+            raise InvalidWorkbook("import_row", reason="too_many_rows", row=last_row)
+        for letter, (value, _, _) in zip("ABCDE", values):
+            if not value:
+                raise problem("empty", letter)
         cooked = dict(zip(fields, values, strict=True))
         kind = _KINDS.get(_normal(cooked["kind"][0]))
+        if kind is None:
+            raise problem("invalid_kind", letters["kind"])
         unit = _UNITS.get(_normal(cooked["unit"][0]))
-        if kind is None or unit is None:
-            _reject()
+        if unit is None:
+            raise problem("invalid_unit", letters["unit"])
         month, typ, style = cooked["month"]
-        if any(cooked[key][2] in date_styles for key in ("consumption", "cost") if cooked[key][1] == "n"):
-            _reject()
-        writer.writerow((kind, _period(month, typ, style, date_styles, date1904), unit,
-                         *(_amount(*cooked[key][:2]) for key in ("consumption", "cost"))))
-    if not count or output.tell() > 65_536:
+        try:
+            period = _period(month, typ, style, date_styles, date1904)
+        except _CellProblem as err:
+            raise problem(err.reason, letters["month"]) from None
+        amounts = []
+        for key in ("consumption", "cost"):
+            value, typ, style = cooked[key]
+            if typ == "n" and style in date_styles:
+                raise problem("date_amount", letters[key])
+            try:
+                amounts.append(_amount(value, typ))
+            except _CellProblem as err:
+                raise problem(err.reason, letters[key]) from None
+        writer.writerow((kind, period, unit, *amounts))
+        source_rows.append(last_row)
+    if not source_rows or output.tell() > 65_536:
         _reject()
-    return output.getvalue()
+    return XlsxTable(output.getvalue(), source_rows, letters)
 
 
 def parse_xlsx(path):
     """Return canonical ledger CSV from the first visible sheet; never write or fetch."""
+    return read_xlsx(path).text
+
+
+def read_xlsx(path):
+    """Like parse_xlsx, with the workbook row of each record and field letters."""
     try:
         with open(path, "rb") as source:
             if os.fstat(source.fileno()).st_size > _MAX_FILE:

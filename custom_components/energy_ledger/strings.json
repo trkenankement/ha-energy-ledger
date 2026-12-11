@@ -107,7 +107,7 @@
       }
     },
     "error": {
-      "invalid_amount": "Enter a number from 0 to 1,000,000,000 with at most six decimal places and 32 characters. Use a decimal point or comma, without thousands separators or scientific notation.",
+      "invalid_amount": "Enter a valid number, e.g. 1234.56. Do not include thousands separators (1,234.56) or a currency.",
       "invalid_period": "Enter YYYY-MM within the last 120 months, not in the future.",
       "unsupported_timezone": "Timezone must use a whole-hour UTC offset.",
       "invalid_import": "Check the header and five columns. Maximum 360 records and 65,536 characters; no rows were saved.",
@@ -116,7 +116,11 @@
       "ledger_full": "The local ledger safety limit has been reached; no record was saved.",
       "record_not_found": "That bill no longer exists. Reopen the form and choose a current record.",
       "record_changed": "Bills changed while you were reviewing them. Review the current values before confirming again.",
-      "invalid_workbook": "Choose a valid .xlsx workbook. Check its columns, size and that it has no formulas or external links. No changes were saved."
+      "invalid_workbook": "Choose a valid .xlsx workbook. Check its columns, size and that it has no formulas or external links. No changes were saved.",
+      "invalid_kind": "Unknown kind: enter Electricity, Natural gas or Water (electricity, gas, water).",
+      "import_header": "The header row was not recognised (expected: Kind, Month, Unit, Consumption, Cost). No records were saved.",
+      "import_cell": "The **{column}** cell in row {row} could not be read: {reason}. No records were saved.",
+      "import_row": "Row {row}: {reason}. No records were saved."
     },
     "abort": {
       "no_records": "There are no bills yet.",

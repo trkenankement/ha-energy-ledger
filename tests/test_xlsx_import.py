@@ -93,17 +93,58 @@ class XlsxImportTests(unittest.TestCase):
                    parts={"xl/styles.xml": styles}, date1904=True)
         self.assertIn("water;2026-05;m³;2;6", xlsx.parse_xlsx(self.path))
 
+    def assert_cell(self, reason, row_number, column, field):
+        with self.assertRaises(xlsx.InvalidWorkbook) as raised:
+            xlsx.parse_xlsx(self.path)
+        err = raised.exception
+        self.assertEqual((str(err), err.reason, err.row, err.column, err.field),
+                         ("import_cell", reason, row_number, column, field))
+
     def test_requires_header_and_unambiguous_date(self):
-        for values in [("gas", ("", "<v>45120</v>"), "kWh", "9", "120"),
-                       ("gas", "03/04/2026", "kWh", "9", "120"),
-                       ("gas", "2026-03", "", "9", "120")]:
+        for values, reason, column in [(("gas", ("", "<v>45120</v>"), "kWh", "9", "120"), "invalid_period", "B"),
+                                       (("gas", "03/04/2026", "kWh", "9", "120"), "invalid_period", "B"),
+                                       (("gas", "2026-03", "", "9", "120"), "empty", "C")]:
             with self.subTest(values=values):
                 self.write([row(1, HEADER), row(2, values)])
-                with self.assertRaisesRegex(ValueError, "invalid_workbook"):
-                    xlsx.parse_xlsx(self.path)
+                self.assert_cell(reason, 2, column, dict(zip("ABCDE", HEADER))[column])
         self.write([row(1, ("kind", "month", "unit", "cost", "cost"))])
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "import_header") as raised:
             xlsx.parse_xlsx(self.path)
+        self.assertEqual(raised.exception.row, 1)
+
+    def test_cell_errors_name_row_and_column_in_workbook_order(self):
+        header = ("Tutar", "Tür", "Dönem", "Birim", "Tüketim")
+        self.write([row(3, header), row(4, ("10", "Elektrik", "2026-01", "kWh", "5")),
+                    row(6, ("10", "Kömür", "2026-01", "kWh", "5"))])
+        self.assert_cell("invalid_kind", 6, "B", "kind")
+        self.write([row(3, header), row(4, ("10", "Su", "2026-01", "kWh", "5"))])
+        with self.assertRaises(ValueError):  # Unit/kind mismatch is checked by the ledger.
+            ledger.parse_import(xlsx.parse_xlsx(self.path), datetime(2026, 3, 1, tzinfo=timezone.utc),
+                                ZoneInfo("Europe/Istanbul"))
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "1", "2")),
+                    row(9, ("gas", "2026-02", "litre", "1", "2"))])
+        self.assert_cell("invalid_unit", 9, "C", "unit")
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "1", ("", "<v>1</v><f>1</f>")))])
+        self.assert_cell("formula", 2, "E", "cost")
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "1", (' t="b"', "<v>1</v>")))])
+        self.assert_cell("unsupported_cell", 2, "E", "cost")
+        styles = f'<styleSheet xmlns="{MAIN}"><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>'
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", (' s="1"', "<v>4</v>"), "2"))],
+                   parts={"xl/styles.xml": styles})
+        self.assert_cell("date_amount", 2, "D", "consumption")
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "1", ("", "<v>-1</v>")))])
+        self.assert_cell("invalid_amount", 2, "E", "cost")
+
+    def test_ledger_errors_report_the_workbook_row(self):
+        self.write([row(1, HEADER), '<row r="2"/>', row(5, ("gas", "2026-01", "kWh", "1", "2")),
+                    row(8, ("gas", "2026-01", "kWh", "1", "2,5"))])
+        table = xlsx.read_xlsx(self.path)
+        self.assertEqual((table.rows, table.columns["cost"]), ([5, 8], "E"))
+        with self.assertRaises(ledger.ImportRowError) as raised:
+            ledger.parse_import(table.text, datetime(2026, 3, 1, tzinfo=timezone.utc),
+                                ZoneInfo("Europe/Istanbul"), source_rows=table.rows)
+        self.assertEqual((str(raised.exception), raised.exception.reason, raised.exception.row),
+                         ("import_row", "duplicate_record", 8))
 
     def test_rejects_formulas_even_with_cached_values(self):
         self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "11", ("", "<f>10+1</f><v>11</v>")))])

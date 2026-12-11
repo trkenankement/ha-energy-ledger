@@ -107,7 +107,7 @@
       }
     },
     "error": {
-      "invalid_amount": "0–1.000.000.000 arasında, en fazla altı ondalık basamaklı ve 32 karakterli sayı girin. Ondalık virgül veya nokta kullanın; binlik ayırıcı ve bilimsel gösterim kullanmayın.",
+      "invalid_amount": "Geçerli bir sayı girin, örn. 1234,56. Binlik ayırıcı (1.234,56) ve para birimi (TL) yazmayın.",
       "invalid_period": "YYYY-MM biçiminde, gelecekte olmayan ve son 120 ay içindeki bir ay girin.",
       "unsupported_timezone": "Saat diliminin tam saat UTC ofseti kullanması gerekir.",
       "invalid_import": "Başlığı ve beş sütunu kontrol edin. En fazla 360 kayıt ve 65.536 karakter kabul edilir; hiçbir satır kaydedilmedi.",
@@ -116,7 +116,11 @@
       "ledger_full": "Yerel kayıt defterinin güvenlik sınırına ulaşıldı; hiçbir kayıt kaydedilmedi.",
       "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",
       "record_changed": "Bu kayıtlar inceleme sırasında değişti. Güncel değerleri tekrar inceleyip onaylayın.",
-      "invalid_workbook": "Geçerli bir .xlsx dosyası seçin. Sütunları, dosya boyutunu ve formül/dış bağlantı olmadığını kontrol edin. Hiçbir satır kaydedilmedi."
+      "invalid_workbook": "Geçerli bir .xlsx dosyası seçin. Sütunları, dosya boyutunu ve formül/dış bağlantı olmadığını kontrol edin. Hiçbir satır kaydedilmedi.",
+      "invalid_kind": "Tür tanınmadı: Elektrik, Doğal Gaz veya Su (electricity, gas, water) yazın.",
+      "import_header": "Başlık satırı tanınmadı (beklenen: Tür, Dönem, Birim, Tüketim, Tutar). Hiçbir kayıt kaydedilmedi.",
+      "import_cell": "{row}. satırdaki **{column}** hücresi okunamadı: {reason}. Hiçbir kayıt kaydedilmedi.",
+      "import_row": "{row}. satır: {reason}. Hiçbir kayıt kaydedilmedi."
     },
     "abort": {
       "no_records": "Henüz fatura kaydı yok.",

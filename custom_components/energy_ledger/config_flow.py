@@ -9,19 +9,61 @@ from .const import DOMAIN
 from .ledger import (GAS_ENERGY_UNIT, LedgerWriteUnverified, parse_import, record_versions,
                      row_unit, validate_record, validate_timezone)
 
-from .xlsx_import import parse_xlsx
+from .xlsx_import import read_xlsx
 
 
 def _read_uploaded_workbook(hass, file_id):
     # Enter and leave the upload context on the executor, never on the HA event loop.
     with process_uploaded_file(hass, file_id) as path:
-        return parse_xlsx(path)
+        return read_xlsx(path)
 
 
 RESOURCE_OPTIONS = ["electricity", "gas", "gas_kwh", "water"]
 RESOURCE_NAMES = {
     "en": {"electricity": "Electricity", "gas": "Natural gas", "water": "Water"},
     "tr": {"electricity": "Elektrik", "gas": "Doğal gaz", "water": "Su"},
+}
+# Import errors name the column by the header users see in the template.
+FIELD_NAMES = {
+    "en": {"kind": "Kind", "month": "Month", "unit": "Unit", "consumption": "Consumption", "cost": "Cost"},
+    "tr": {"kind": "Tür", "month": "Dönem", "unit": "Birim", "consumption": "Tüketim", "cost": "Tutar"},
+}
+# {reason} placeholders of import_cell/import_row; HA cannot translate placeholders.
+IMPORT_REASONS = {
+    "en": {
+        "formula": "it contains a formula; type the calculated value instead",
+        "invalid_text": "the text is too long or contains hidden characters",
+        "unsupported_cell": "TRUE/FALSE and error values are not supported",
+        "outside_columns": "there is data outside columns A–E",
+        "empty": "the cell is empty",
+        "invalid_kind": "unknown kind; use Electricity, Natural gas or Water (Elektrik, Doğal Gaz, Su)",
+        "invalid_unit": "unknown unit; use kWh for electricity, m³ or kWh for natural gas and m³ for water",
+        "invalid_period": "use a month such as 2026-01 within the last 120 months, not in the future",
+        "date_amount": "the number is formatted as a date; change the cell format to Number",
+        "invalid_amount": "enter a valid number such as 1234.56, without thousands separators "
+                          "(1,234.56) or a currency",
+        "duplicate_record": "the same kind and month appear on an earlier row; keep one row",
+        "field_count": "five fields are required: kind;month;unit;consumption;cost",
+        "too_many_rows": "at most 360 records can be imported at once",
+        "unsupported_timezone": "your time zone does not use a whole-hour UTC offset in this month",
+    },
+    "tr": {
+        "formula": "formül var; hücreye hesaplanmış değeri yazın",
+        "invalid_text": "metin çok uzun veya görünmeyen karakter içeriyor",
+        "unsupported_cell": "DOĞRU/YANLIŞ ve hata değerleri desteklenmiyor",
+        "outside_columns": "A–E sütunları dışında veri var",
+        "empty": "hücre boş",
+        "invalid_kind": "tür tanınmadı; Elektrik, Doğal Gaz veya Su (electricity, gas, water) yazın",
+        "invalid_unit": "birim tanınmadı; elektrik için kWh, doğal gaz için m³ veya kWh, su için m³ yazın",
+        "invalid_period": "dönem 2026-01 gibi, gelecekte olmayan ve son 120 ay içindeki bir ay olmalı",
+        "date_amount": "sayı tarih olarak biçimlendirilmiş; hücre biçimini Sayı yapın",
+        "invalid_amount": "geçerli bir sayı girin, örn. 1234,56; binlik ayırıcı (1.234,56) ve "
+                          "para birimi (TL) yazmayın",
+        "duplicate_record": "aynı tür ve dönem daha önceki bir satırda da var; tek satır bırakın",
+        "field_count": "beş alan olmalı: tür;dönem;birim;tüketim;tutar",
+        "too_many_rows": "tek seferde en fazla 360 kayıt aktarılabilir",
+        "unsupported_timezone": "saat diliminiz bu ayda tam saatlik UTC farkı kullanmıyor",
+    },
 }
 
 
@@ -69,6 +111,22 @@ class BillOptions(config_entries.OptionsFlow):
     def language(self):
         # Dynamic dropdown labels and preview rows are not translation keys in HA.
         return getattr(getattr(self.hass, "config", None), "language", "en").split("-")[0]
+
+    def import_error(self, err, columns=None, *, fallback=None):
+        """Return (error key, placeholders); never echo other exception details."""
+        code = getattr(err, "code", None)
+        if code is None:
+            return fallback or str(err), {}
+        if code not in ("import_cell", "import_row"):
+            return code, {}
+        language = self.language if self.language in IMPORT_REASONS else "en"
+        reason = IMPORT_REASONS[language].get(err.reason, err.reason)
+        placeholders = {"row": str(err.row), "reason": reason}
+        if code == "import_cell":
+            letter = err.column or (columns or {}).get(err.field)
+            name = FIELD_NAMES[language].get(err.field)
+            placeholders["column"] = (f"{name} ({letter})" if name and letter else name or letter or "?")
+        return code, placeholders
 
     def bill_label(self, row):
         name = RESOURCE_NAMES.get(self.language, RESOURCE_NAMES["en"])[row["kind"]]
@@ -188,38 +246,41 @@ class BillOptions(config_entries.OptionsFlow):
 
     async def async_step_import_excel(self, user_input=None):
         errors = {}
+        placeholders = {}
         if user_input is not None:
             try:
-                text = await self.hass.async_add_executor_job(
+                table = await self.hass.async_add_executor_job(
                     _read_uploaded_workbook, self.hass, user_input["workbook"])
-            except (OSError, ValueError, KeyError):
-                errors["base"] = "invalid_workbook"
+            except (OSError, ValueError, KeyError) as err:
+                errors["base"], placeholders = self.import_error(err, fallback="invalid_workbook")
             else:
                 try:
-                    self.pending_batch = parse_import(text, dt_util.utcnow(), self.manager.tz)
+                    self.pending_batch = parse_import(table.text, dt_util.utcnow(), self.manager.tz,
+                                                      source_rows=table.rows)
                 except ValueError as err:
-                    errors["base"] = str(err)
+                    errors["base"], placeholders = self.import_error(err, table.columns)
                 else:
                     self.track_excel = True
                     return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import_excel", errors=errors, data_schema=vol.Schema({
             vol.Required("workbook"): selector.FileSelector(selector.FileSelectorConfig(accept=".xlsx")),
-        }))
+        }), description_placeholders=placeholders)
 
     async def async_step_import(self, user_input=None):
         errors = {}
+        placeholders = {}
         if user_input is not None:
             try:
                 self.pending_batch = parse_import(user_input["bills"], dt_util.utcnow(), self.manager.tz)
             except ValueError as err:
-                errors["base"] = str(err)
+                errors["base"], placeholders = self.import_error(err)
             else:
                 self.track_excel = False
                 return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import", errors=errors, data_schema=vol.Schema({
             vol.Required("bills"):
                 selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-        }))
+        }), description_placeholders=placeholders)
 
     async def async_step_import_confirm(self, user_input=None):
         errors = {}

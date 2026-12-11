@@ -106,6 +106,23 @@ class BillingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate_record"):
             ledger.merge_records(original, [self.record(), self.record()], self.now, self.tz)
 
+    def test_text_import_errors_report_line_and_field(self):
+        header = "kind;month;unit;consumption;cost\n"
+        cases = [
+            (header + "\ngas;2026-01;m3;12;240\ncoal;2026-01;m3;1;2", "import_cell", "invalid_kind", 4, "kind"),
+            (header + "gas;2026-13;m3;12;240", "import_cell", "invalid_period", 2, "month"),
+            (header + "water;2026-01;kWh;12;240", "import_cell", "invalid_unit", 2, "unit"),
+            (header + "gas;2026-01;m3;1.234,5;240", "import_cell", "invalid_amount", 2, "consumption"),
+            (header + "gas;2026-01;m3;12;240 TL", "import_cell", "invalid_amount", 2, "cost"),
+            (header + "gas;2026-01;m3;12", "import_row", "field_count", 2, None),
+            (header + "gas;2026-01;m3;12;240\ngas;2026-01;kWh;13;260", "import_row", "duplicate_record", 3, None),
+        ]
+        for text, code, reason, line, field in cases:
+            with self.subTest(text=text), self.assertRaises(ledger.ImportRowError) as raised:
+                ledger.parse_import(text, self.now, self.tz)
+            err = raised.exception
+            self.assertEqual((str(err), err.reason, err.row, err.field), (code, reason, line, field))
+
     def test_amount_bounds_and_adversarial_text(self):
         self.assertEqual(ledger.amount("1000000000"), ledger.Decimal("1000000000"))
         self.assertEqual(ledger.amount("0.000001"), ledger.Decimal("0.000001"))
