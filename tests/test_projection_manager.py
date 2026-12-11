@@ -490,6 +490,24 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.manager.preview_excel_undo(), original["excel_undo"])
                 self.assertEqual(len(self.hass.recorder.clears), clears)
 
+    async def test_silently_failed_save_is_detected_without_an_undo_journal(self):
+        await self.save("2026-01", 100)
+        self.assertNotIn("excel_undo", self.manager.store.data)
+        original = deepcopy(self.manager.store.data)
+        snapshot = deepcopy(self.manager.records)
+        notifications, clears = len(self.hass.notifications), len(self.hass.recorder.clears)
+        for operation in (lambda: self.save("2026-01", 200),
+                          lambda: self.manager.delete_record("gas", "2026-01"),
+                          lambda: self.manager.save_records([self.bill("2025-12", 5)])):
+            with self.subTest(operation=operation):
+                self.manager.store.swallow_dirty_save_error = True
+                with self.assertRaisesRegex(ledger.LedgerWriteUnverified, "could not be verified"):
+                    await operation()
+                self.assertEqual(self.manager.store.data, original)
+                self.assertEqual(self.manager.records, snapshot)
+                self.assertEqual(len(self.hass.notifications), notifications)
+                self.assertEqual(len(self.hass.recorder.clears), clears)
+
     async def test_undo_commit_survives_projection_error_and_rebuild_removes_old_statistics(self):
         await self.manager.save_records([self.bill("2026-01", 200)], track_excel=True)
         token = self.manager.preview_excel_undo()["token"]

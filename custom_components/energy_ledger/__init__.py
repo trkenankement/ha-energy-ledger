@@ -208,10 +208,9 @@ class LedgerManager:
             await self.store.async_save(data)
         except OSError as err:
             raise LedgerWriteUnverified("Ledger Store write failed") from err
-        # HA's Store may log a write failure rather than raise. Verify changes
-        # affecting undo before treating the new journal and bills as committed.
-        if (journal is not None or self.excel_undo is not None) and (
-                await self.store.async_load() != data):
+        # HA's Store may log a write failure rather than raise. Always read the
+        # file back before treating the bills (and any undo journal) as saved.
+        if await self.store.async_load() != data:
             raise LedgerWriteUnverified("Ledger Store write could not be verified")
         self.records = deepcopy(records)
         self.excel_undo = deepcopy(journal)
