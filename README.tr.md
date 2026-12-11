@@ -1,109 +1,193 @@
-# Energy Ledger — aylık fatura takibi
+# Fatura Defteri (Energy Ledger) — aylık fatura takibi
 
 [English guide](README.md)
 
-Elektrik, doğalgaz ve su faturalarının aylık tüketimini ve tutarını Home Assistant içinde kaydedin; ardından Enerji ekranında tüketim ve maliyet olarak görüntüleyin. Banka/bulut hesabı veya akıllı sayaç gerekmez.
+Elektrik, doğal gaz ve su faturalarınızı Home Assistant içinde aylık olarak kaydedin; tüketimi ve tutarı Enerji panosunda görün. Banka veya bulut hesabı ya da akıllı sayaç gerekmez.
 
-Faturaları **Ayarlar → Cihazlar ve hizmetler → Fatura Defteri (Energy Ledger) → Yapılandır** üzerinden ekleyin, düzeltin veya Excel’den aktarın. Grafikler yalnız HA’nın yerleşik **Enerji** ekranındadır; ayrı yan menü paneli yoktur.
+0.6.1 sürümüyle faturaları Home Assistant'ın kendi formlarında ekleyebilir, düzenleyebilir ve silebilir; çok sayıda faturayı Excel'den veya metinden aktarabilir ve son Excel aktarımını geri alabilirsiniz. Grafikler HA'nın yerleşik **Enerji** panosundadır; ayrı bir yan menü paneli yoktur. Bu bir **özel entegrasyondur**, resmi Home Assistant uygulaması değildir.
 
-Bu bir **özel entegrasyondur**, resmi Home Assistant uygulaması değildir. 0.6.0, mevcut kayıtları ve Enerji kaynaklarını değiştirmeden ayrı paneli kaldırır.
+## Hızlı başlangıç
+
+1. **HACS**'ta sağ üstteki **⋮** menüsünden **Özel depolar**'ı açın, `https://github.com/trkenankement/ha-energy-ledger` adresini yazın, **Tür: Integration** seçip ekleyin.
+2. HACS'ta **Energy Ledger**'ı açın ve **İndir**'e basın.
+3. Home Assistant'ı yeniden başlatın.
+4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Fatura Defteri** yolunu izleyin ve faturalarınızdaki para birimini seçin.
+5. **Fatura Defteri → Yapılandır → Fatura ekle** (veya **Excel dosyasından aktar**) ile faturalarınızı girin; ardından [Sonuçları görme](#4-sonuçları-görme) bölümündeki gibi Enerji panosuna bağlayın.
+
+Gereksinimler: Home Assistant 2026.10 veya üzeri, etkin Recorder ve tam saatlik UTC farkı kullanan bir saat dilimi. Kurmadan veya güncellemeden önce tam yedek alın.
 
 ## 1. Neleri kaydeder?
 
-| Kaynak | Tüketim birimi | Maliyet |
+| Tür | Tüketim birimi | Tutar |
 | --- | --- | --- |
 | Elektrik | kWh | Seçilen para birimi |
 | Doğal gaz | Faturadaki m³ veya kWh | Seçilen para birimi |
 | Su | m³ | Seçilen para birimi |
 
-Her kaynak ve muhasebe ayı için tek kayıt tutulur. Aynı ayı tekrar girmek eski kaydı değiştirir; iki kez toplamaz. Özet varlıklar kaydedilmiş toplamları birime göre gösterir; geçmiş tüketim ve maliyet ayrıca Recorder istatistiklerine yazılır.
+Her tür ve fatura dönemi için tek kayıt tutulur. Aynı tür ve dönemi yeniden girmek eski faturanın yerini alır; iki kez toplanmaz. Özet sensörler kaydedilen toplamları birime göre gösterir; geçmiş tüketim ve tutarlar ayrıca Recorder istatistiklerine yazılır.
 
-Faturada birimini doğruladığınız tüketimi girin. Doğal gazın m³ ve kWh değerleri dönüştürülmez veya toplanmaz. Birim düzeltmesi eski faturanın ve maliyetinin yerini alır. Eksik fatura, sıfır tüketim demek değildir.
+Doğal gaz faturanızda hem Sm³ hem kWh yazar; tutar kWh üzerinden hesaplanır. Bir birim seçin ve tüm aylarda aynısını kullanın (öneri: kWh). Doğal gazın m³ ve kWh değerleri birbirine dönüştürülmez ve toplanmaz. Birimi değiştiren bir düzeltme eski faturanın ve tutarının yerini alır. Eksik fatura sıfır tüketim demek değildir.
 
 ## 2. Kurulum
 
-HA 2026.10 veya üzeri, etkin Recorder ve tam saat UTC ofsetli saat dilimi gerekir. Para birimi ve saat dilimi ilk kurulumda sabitlenir. TRY, EUR, USD ve GBP desteklenir. Entegrasyon ek pip paketi kurmaz; HA'nın sağladığı kütüphaneleri kullanır.
+TRY, EUR, USD ve GBP desteklenir. Para birimi ve saat dilimi kurulumda sabitlenir. Entegrasyon ek Python paketi kurmaz; Home Assistant'ın sağladığı kütüphaneleri kullanır.
 
-Önce tam HA yedeği alın.
+### HACS özel deposu
 
-Güncellemede kararlı `energy_ledger.<config-entry-id>` saklama anahtarı korunur. 0.5.1 mevcut defterin tamamını doğrular, Store `1.1`, `1.2` veya `1.3` verisini `2.1` biçimine taşır ve kısıtlı dosya izinleriyle atomik olarak yeniden yazar. Eski doğal gaz faturalarının m³ birimi ve miktarı korunur. Faturaların yeniden girilmesi gerekmez. Güncelleme için entegrasyonu kaldırıp tekrar eklemeyin: bileşen dosyalarını değiştirin, HA'yı yeniden başlatın, kayıt sayısı ile aylık/yıllık toplamları doğrulayın. Geri dönüş için güncelleme öncesi HA yedeğini geri yükleyin. Eski entegrasyon Store 2.1 dosyasını okuyamaz; yeni kWh faturaları eski sürümde m³ olarak açılmamalıdır.
+Depo herkese açıktır, ancak HACS'ın varsayılan kataloğunda değildir; [Hızlı başlangıç](#hızlı-başlangıç) adımlarını izleyin. Kurulum GitHub'dan kod indirir, faturalarınızı göndermez. Güncellemeleri HACS önerir; kendiliğinden `git pull` yapılmaz.
 
 ### Manuel kurulum
 
 1. [ha-energy-ledger](https://github.com/trkenankement/ha-energy-ledger) deposundan kaynak dosyalarını indirin.
 2. `custom_components/energy_ledger` klasörünü yapısını koruyarak `/config/custom_components/` içine kopyalayın.
-3. HA'yı yeniden başlatın.
-4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Energy Ledger** yolundan para birimini seçin.
+3. Home Assistant'ı yeniden başlatın.
+4. **Ayarlar → Cihazlar ve hizmetler → Entegrasyon ekle → Fatura Defteri** yolundan para birimini seçin.
 
-### HACS özel deposu
+## 3. Fatura ekleme, düzeltme ve aktarma
 
-Depo herkese açıktır; HACS'ın varsayılan kataloğunda değildir. Kurulum yolu **HACS → Özel depolar → depo adresi → Integration → indir → yeniden başlat** şeklindedir. Bu yol v0.2.0 ile doğrulandı. Kurulum GitHub'dan kod indirir, faturalarınızı göndermez. Otomatik `git pull` yapılmaz.
+### Fatura ekleme
 
-## 3. Fatura ekleme ve düzeltme
+1. **Ayarlar → Cihazlar ve hizmetler → Fatura Defteri → Yapılandır → Fatura ekle** yolunu izleyin.
+2. Türü (doğal gazda faturadaki birimi) ve **fatura dönemini (tüketim ayı)** `YYYY-AA` biçiminde seçin, örneğin `2026-01`. Form bir önceki ayı önerir.
+3. Tüketimi ve bu döneme ait **fatura tutarını (KDV dahil)** yazın. Önceki dönem borcunu ve gecikme zammını eklemeyin. Ondalık virgül veya nokta kullanabilirsiniz; binlik ayırıcı ve para birimi yazmayın. Değerler 0–1.000.000.000 arasında ve en fazla altı ondalık basamaklı olmalıdır.
+4. Yeni ve önceki değerleri inceleyip onaylayın. Onaylamadan formu kapatırsanız hiçbir şey kaydedilmez.
 
-1. **Ayarlar → Cihazlar ve hizmetler → Fatura Defteri (Energy Ledger) → Yapılandır → Fatura ekle** yolunu izleyin.
-2. Kaynağı (doğal gaz için faturadaki birimi) ve muhasebe ayını `YYYY-MM` biçiminde girin: örneğin `2026-01`.
-3. Aylık tüketim ve toplam fatura tutarını yazın. Ondalık virgül veya nokta kullanılabilir; binlik ayırıcı kullanmayın. Değerler 0–1.000.000.000 arasında, en fazla altı ondalık basamaklı olmalıdır.
-4. Yeni/eski değerleri inceleyip onaylayın. Onaylamadan formu kapatmak kaydetmez.
+Faturadaki dönemi veya son okuma ayını girin; son ödeme tarihini değil. İki aya yayılan bir faturanın dönemini siz seçersiniz; entegrasyon orantılı dağıtım yapmaz. Bu ay ve önceki 119 ay girilebilir.
 
-Ödeme/vade ayını otomatik olarak tüketim ayı kabul etmeyin. İki aya yayılan fatura için muhasebe ayını sizin seçmeniz gerekir; entegrasyon dönem tahmini veya orantılı dağıtım yapmaz. Bu ay ve önceki 119 ay girilebilir.
+Düzeltmek için **Faturayı düzenle**'yi seçin, faturayı listeden (en yenisi üstte) seçin, dolu gelen değerleri değiştirip önizlemeyi onaylayın. Silmek için **Fatura sil**'i seçin, faturayı aynı listeden seçip onaylayın. Yalnız Fatura Defteri istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değişmez. Eski istatistiklerin üzerine yazılabilmesi için yerelde sıfır değerli bir silme işareti kalır. Bu, Recorder geçmişinden veya yedeklerden güvenli silme değildir.
 
-Düzeltmek için **Mevcut faturayı düzenle** bölümünden türü ve ayı seçin. Dolu gelen alanlardan yalnız gerekli olanları değiştirip önizlemeyi onaylayın. Silmek için **Fatura sil** menüsünden kaydı seçip onaylayın. Yalnız Energy Ledger istatistikleri yeniden hesaplanır; diğer entegrasyonların geçmişi değiştirilmez. Eski istatistikleri sıfırlamak için yerelde sıfır değerli silme işareti tutulur. Bu işlem Recorder geçmişi veya yedeklerden güvenli veri imhası değildir.
+Fatura önce kaydedilir. İstatistikler ardından arka planda tüm defterden yeniden oluşturulur; böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Recorder meşgulse veya hata verirse kaydedilen fatura korunur ve yeniden oluşturma sonraki saatlik kontrolde ya da yeniden başlatmada tekrar denenir. "Kayıt işlemi doğrulanamadı" iletisi yalnız fatura dosyasına yazmada gerçek bir sorun olduğunda gösterilir.
 
-Değişen faturalar önce kalıcı olarak kaydedilir; ardından entegrasyonun kendi istatistikleri temizlenip tüm defterden yeniden oluşturulur. Böylece eski saatlik toplamlar ve önceki başlangıç noktaları kaldırılır. Yarım kalan işlem depoda bekliyor olarak işaretlenir; açılıştan sonra veya sonraki saatlik kontrolde yeniden denenir. Aynı faturanın değişmeden tekrar girilmesi yeniden oluşturmayı tetiklemez.
+### Excel dosyasından aktarma
 
-### Birden fazla faturayı aktarma
+[Excel şablonunu](examples/fatura-sablonu.xlsx) indirin. İlk sayfayı (**Faturalar**) doldurun; ikinci sayfa (**Nasıl doldurulur**) kuralları iki örnekle açıklar ve hiçbir zaman aktarılmaz. Ardından Yapılandır menüsünde **Excel dosyasından aktar**'ı seçin.
 
-Yapılandır menüsünde **Excel dosyası yükle** seçin. İlk görünür sayfada başlıklar **Tür | Dönem | Birim | Tüketim | Tutar** (veya İngilizce `kind | month | unit | consumption | cost`). Kaynak değerleri `electricity`, `gas`, `water`; dönem `YYYY-MM`. Dosya `.xlsx` olmalı; formül, makro veya dış bağlantı kullanmayın. En fazla 360 fatura ve 2 MiB dosya kabul edilir. Aktarılan sayfadaki formüller reddedilir; diğer sayfalar içe alınmaz. Mevcut kayıtların önceki/yeni değerlerini önizleyip onaylayın; aktarımda yer almayan kayıtlar korunur.
+- Yalnız ilk görünür sayfanın A–E sütunları okunur. F ve sonraki sütunlardaki notlar, formüller veya diğer değerler yok sayılır.
+- A–E içinde formül, DOĞRU/YANLIŞ ve hata değerleri kabul edilmez. Dosyayı makro, dış çalışma kitabı bağlantısı, OLE nesnesi veya veri bağlantısı olmadan `.xlsx` olarak kaydedin. Hücre köprüleri (hyperlink) kabul edilir ve hiçbir zaman açılmaz.
+- Sayı hücrelerindeki değerler Excel'in gösterdiği gibi 15 anlamlı basamağa ve altı ondalığa yuvarlanır; önizleme yuvarlanmış değeri gösterir. Metin olarak yazılan sayılar yukarıdaki katı biçime uymalıdır.
+- En fazla 360 fatura ve 2 MiB dosya kabul edilir.
+- Bir hücre okunamazsa ileti satırı, sütunu ve nedeni söyler; örneğin "7. satırdaki **Tutar (E)** hücresi okunamadı". Siz onaylamadan hiçbir şey kaydedilmez.
 
-[Boş Excel şablonunu](examples/fatura-sablonu.xlsx) indirip ilk sayfayı doldurabilirsiniz. Tür sütunu Elektrik, Doğal Gaz ve Su değerlerini de kabul eder.
+Kabul edilen adlar (büyük/küçük harf fark etmez; Excel'de ve metinde aynı):
 
-**Son Excel aktarımını geri al**, defteri değiştiren son Excel işlemini önizleyip geri alır. Eski değerleri döndürür, yeni eklenen kayıtları kaldırır ve sonradan düzenlenmiş faturaları korur. HA yeniden başlasa da çalışır. Yalnız bir adım saklanır; metinden toplu aktarım ve 0.6.1’den önceki aktarımlar için geçerli değildir.
+| Alan | Kabul edilen başlıklar | Kabul edilen değerler |
+| --- | --- | --- |
+| Tür | `Tür`, `Fatura türü`, `kind` | `Elektrik`, `electricity`; `Doğal Gaz`, `Doğalgaz`, `dogalgaz`, `dogal gaz`, `gas`, `natural gas`; `Su`, `water` |
+| Dönem | `Dönem`, `Ay`, `month`, `period` | `2026-01`, `2026/01`, `01.2026`; Excel'de tarih hücresi de olur |
+| Birim | `Birim`, `Tüketim birimi`, `unit` | `kWh`; `m³`, `m3`, `Sm³`, `Sm3` (hepsi m³ olarak saklanır) |
+| Tüketim | `Tüketim`, `consumption` | `224,67` gibi bir sayı |
+| Tutar | `Tutar`, `Tutar (TL)`, `Tutar (₺)`, `cost`, `amount` | `1850,40` gibi bir sayı |
 
-Alternatif olarak **Metinden toplu aktar** seçip noktalı virgülle ayrılmış satırları yapıştırın. Başlık tam olarak `kind;month;unit;consumption;cost` olmalıdır. `electricity` için `kWh`, `gas` için faturadaki `kWh` veya `m3`/`m³`, `water` için `m3`/`m³` kullanın. Tutarlar kurulumda seçilen para birimindedir. Ondalık virgül kabul edilir.
+Sütunların sırası serbesttir. Onaylamadan önce eski ve yeni değerleri inceleyin; aktarımda olmayan faturalar değişmez. Bir aktarımda doğal gaz hem m³ hem kWh ile girilmişse önizleme uyarır.
 
-Onaylamadan önce her satırı inceleyin. Bütün satırlar kayıttan önce doğrulanır; aynı aktarımda tekrarlanan kaynak/ay reddedilir. Mevcut kaynak/ay değiştirilir; aktarımda olmayan aylar korunur. En fazla 360 satır ve 65.536 karakter kabul edilir. Recorder yayını yerel kayıttan sonra yapılır; bu atomik bir veritabanı işlemi değildir ve kesilen yayın açılışta yeniden oluşturulur.
+**Son Excel aktarımını geri al**, defteri değiştiren son Excel aktarımını önizleyip geri alır. Önceki değerleri geri getirir ve yeni eklenen faturaları, sonradan düzenlenmedikleri sürece kaldırır. Yeniden başlatmadan sonra da çalışır; metinden aktarım için geçerli değildir. Yalnız bir geri alma adımı, aynı özel defter dosyasında saklanır. 0.6.1'den önceki aktarımlar bu menüden geri alınamaz.
 
-## 4. Enerji ekranına bağlama
+### Metinden toplu aktarma
 
-Faturayı kaydettikten sonra Recorder kuyruğunun işlenmesini bekleyin. **Ayarlar → Panolar → Enerji** içinde elektrik/gaz/su kaynağını yapılandırırken aşağıdaki istatistikleri seçin:
+**Metinden toplu aktar**'ı seçin ve noktalı virgülle ayrılmış satırları yapıştırın. İlk satır, yukarıdaki adlarla yazılmış başlıktır; örneğin `Tür;Dönem;Birim;Tüketim;Tutar` veya `kind;month;unit;consumption;cost`. Tutarlar kurulumda seçilen para birimindedir.
 
-| Kaynak | Tüketim istatistiği | Maliyet istatistiği |
+Kaydetmeden önce tüm satırlar doğrulanır; aynı aktarımda aynı tür ve dönem iki kez yazılamaz ve hatalar satır numarasını söyler. Mevcut tür ve dönem değiştirilir; aktarımda olmayan aylar korunur. En fazla 360 satır ve 65.536 karakter kabul edilir.
+
+## 4. Sonuçları görme
+
+Faturayı kaydettikten sonra Recorder kuyruğunun işlenmesini bekleyin. **Ayarlar → Panolar → Enerji** içinde her kaynak için şu istatistikleri seçin:
+
+| Tür | Tüketim istatistiği | Tutar istatistiği |
 | --- | --- | --- |
 | Elektrik | `energy_ledger:electricity_consumption` | `energy_ledger:electricity_cost` |
 | Doğal gaz (m³) | `energy_ledger:gas_consumption` | `energy_ledger:gas_cost` |
 | Doğal gaz (kWh) | `energy_ledger:gas_consumption_kwh` | `energy_ledger:gas_cost` |
 | Su | `energy_ledger:water_consumption` | `energy_ledger:water_cost` |
 
-Yerleşik Enerji ekranı doğal gaz için aynı anda tek birim türü kullanır. Faturalarınıza uyan gaz istatistiğini seçin ve ortak gaz maliyetini yalnız bir kez bağlayın. m³ ve kWh değerlerini birleştirmeyin. Özet sensörleri değil, yukarıdaki dış istatistikleri seçin. Birimde henüz fatura kaydedilmediyse tüketim istatistiği seçim listesinde görünmeyebilir.
+Entegrasyonun yayımladığı yedi dış istatistik bunlardır. `energy_ledger:gas_consumption_kwh`, kWh ile girilmiş bir doğal gaz faturası kaydedildikten sonra görünür. Enerji panosu doğal gazda aynı anda tek birim kullanır: faturalarınıza uyan gaz istatistiğini seçin ve ortak gaz tutarını yalnız bir kez bağlayın. Özet sensörleri değil, bu istatistikleri seçin.
 
-**Aylık veya yıllık görünümü kullanın.** Aylık tüketimin/tutarın tamamı seçilen ayın ilk saatine yazılır. Günlük/saatlik grafikte görülen sıçrama gerçek günlük kullanım değil, muhasebe kaydıdır. Hayali günlük dağılım oluşturulmaz.
+**Görünümü Ay veya Yıl yapın.** Aylık faturanın tamamı ayın ilk saatine yazılır; günlük ve saatlik grafiklerdeki sıçrama gerçek günlük kullanım değil, muhasebe kaydıdır. Uydurma bir günlük dağılım oluşturulmaz.
 
-Elektrik faturası evin şebeke toplamıdır; akıllı prizler cihaz alt kırılımıdır. Aynı tüketimi hem ölçüm hem fatura olarak iki şebeke kaynağına eklemek çift sayım yapar.
+Basit bir aylık grafik için herhangi bir panoya **İstatistik grafiği** kartı ekleyin (**Panoyu düzenle → Kart ekle → Manuel**) ve şunu yapıştırın:
+
+```yaml
+type: statistics-graph
+title: Aylık fatura tutarları
+period: month
+chart_type: bar
+days_to_show: 365
+stat_types:
+  - change
+entities:
+  - energy_ledger:electricity_cost
+  - energy_ledger:gas_cost
+  - energy_ledger:water_cost
+```
+
+Tüketim için aynı ayarlarla ikinci bir kart ekleyin:
+
+```yaml
+type: statistics-graph
+title: Aylık tüketim
+period: month
+chart_type: bar
+days_to_show: 365
+stat_types:
+  - change
+entities:
+  - energy_ledger:electricity_consumption
+  - energy_ledger:gas_consumption_kwh
+  - energy_ledger:gas_consumption
+  - energy_ledger:water_consumption
+```
+
+Elektrik faturası evin şebeke toplamıdır; akıllı prizler cihaz kırılımıdır. Aynı tüketimi hem ölçüm hem fatura olarak iki şebeke kaynağına eklemek çift sayım yapar.
+
+Yedi özet sensör tek bir **Fatura Defteri** hizmet cihazı altında toplanır; örneğin "Elektrik tüketimi (tüm kayıtlar)" ve "Doğal gaz tüketimi (kWh)".
+
+<!-- Eklenecek ekran görüntüleri (bu depoda üretilemiyor):
+- [ ] Fatura ekle, Düzenle, Sil, Excel ve Geri al seçenekleriyle Yapılandır menüsü
+- [ ] Dönem ve tutar açıklamalarıyla Fatura ekle formu
+- [ ] Karışık doğal gaz birimi uyarısıyla Excel aktarım önizlemesi
+- [ ] Satır ve sütun belirten bir aktarım hatası
+- [ ] Ay görünümünde Enerji panosu
+- [ ] Yukarıdaki istatistik grafiği kartları
+-->
 
 ## 5. Mahremiyet ve erişim
 
-Entegrasyonda bulut istemcisi, telemetri veya dış ağ bağlantısı kodu yoktur. Kayıtlar HA'nın `.storage` dosyasında, Recorder istatistiklerinde ve yedeklerinde tutulur. Özet sensörler toplamları, fatura sayısını ve son muhasebe ayını gösterir; tam fatura satırlarını artık yayımlamaz. Kurulum/güncelleme araçları ve diğer HA entegrasyonları internete çıkabilir; bu uygulama güvenlik duvarı değildir. Excel, HA’nın kendi dosya yükleyicisiyle HA’ya gönderilir ve işlenen geçici dosya temizlenir; dışarıda bir dönüştürme servisi yoktur. HA’ya uzaktan bir bulut bağlantısı üzerinden erişirseniz yükleme trafiği o bağlantıdan geçer. Bu bir kaynak kodu kontrolüdür, canlı paket yakalama veya açık bulunmadığına dair garanti değildir.
+Faturalarınız yalnız bu Home Assistant'ta saklanır, bu entegrasyon tarafından internete gönderilmez. Entegrasyonda bulut istemcisi, telemetri veya dış ağ bağlantısı kodu yoktur. Kayıtlar `.storage` içindeki defter dosyasında, Recorder istatistiklerinde ve yedeklerde bulunur. Özet sensörler toplamları, fatura sayısını ve son dönemi gösterir; tam fatura satırlarını göstermez. Kurulum araçları ve diğer entegrasyonlar internete çıkabilir; bu entegrasyon bir güvenlik duvarı değildir. Bu bir kaynak kodu kontrolüdür, canlı paket yakalama değildir.
 
-Yerel saklama, yalnız yöneticinin görebildiği veya bu bileşen tarafından şifrelenen saklama anlamına gelmez. Özet durumlarını okuyabilen HA kullanıcıları/istemcileri toplamları, kayıt sayılarını ve son ayları görebilir. 0.2.x ile oluşmuş Recorder geçmişi ve eski yedekler tam fatura özelliklerini hâlâ içerebilir. Yapılandırma formları HA'nın yönetici yetkilerine dayanır. HA erişimini, dosyaları ve yedekleri koruyun; gerçek faturaları, `.storage`, parolaları veya yedek arşivlerini GitHub'a koymayın. Fatura dosyası HA’nın özel dosya modu ile yazılır; Recorder, önceki yedekler ve HA’daki okuma yetkileri değişmez.
+Excel dosyası HA'nın kimlik doğrulamalı yükleme noktasıyla HA sunucusuna gönderilir ve orada işlenir; dışarıda bir dönüştürme servisi yoktur. İşlenen geçici dosyayı HA temizler. HA'ya uzaktan bir bulut bağlantısıyla erişiyorsanız yükleme o bağlantıdan geçer.
 
-Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini otomatik temizlemez.
+Yerel saklama, yalnız yöneticinin görebildiği veya şifrelenmiş saklama anlamına **gelmez**. Durumları okuyabilen diğer HA kullanıcıları ve istemcileri toplamları, fatura sayılarını ve son dönemleri görebilir. 0.2.x ile oluşmuş Recorder geçmişi ve eski yedekler tam fatura özelliklerini hâlâ içerebilir. Yapılandırma formları HA'nın yönetici yetkilerine dayanır. Defter dosyası HA'nın özel dosya moduyla yazılır; bu Recorder'ı, önceki yedekleri ve HA'daki okuma yetkilerini değiştirmez. HA erişimini, dosyaları ve yedekleri koruyun; gerçek faturaları, `.storage` klasörünü, parolaları veya yedek arşivlerini yayımlamayın.
+
+Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini kendiliğinden silmez.
 
 ## 6. Sınırlar ve sorun giderme
 
-- Tek hane, kaynak başına tek aylık kayıt desteklenir. Çoklu sayaç, tarife hesabı, döviz dönüşümü ve PDF okuma yoktur.
-- Para birimi/saat dilimi değişikliği geçmiş kayıtları yeniden değerlemez. Tam saat olmayan saat dilimleri reddedilir.
-- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır. 0.4.1, projeksiyonu sürüm 3'e taşır; 0.3.x/0.4.0 geçmişi dahil yalnız altı Energy Ledger istatistiğini HA açıldıktan sonra yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur. 0.4.2, Store `1.1` ve `1.2` şemalarını `1.3`’e taşır. Yükseltmeden önce yedek alın; sonra kayıt sayısını ve aylık/yıllık toplamları yeniden kontrol edin.
-- Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için kalıcı yerel defterin ayrı 10.000 kayıt güvenlik sınırı vardır.
-- Boş kayıt defterindeki sıfır toplam, evin hiç tüketmediğini göstermez.
-- İstatistik görünmüyorsa kaydın onaylandığını ve Recorder'ın çalıştığını kontrol edin; HA günlüklerinde `energy_ledger` arayın. Sorun ararken diğer çalışan Enerji kaynaklarını değiştirmeyin.
+- Tek hane ve tür başına tek aylık kayıt desteklenir. Çoklu sayaç, tarife hesabı, döviz dönüşümü ve PDF okuma yoktur.
+- Para birimi veya saat dilimi değişikliği geçmiş kayıtları yeniden değerlemez. Tam saatlik olmayan saat dilimleri reddedilir.
+- İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır.
+- Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için defterin ayrıca 10.000 kayıtlık bir güvenlik sınırı vardır.
+- Boş defterdeki sıfır toplam evin hiç tüketmediğini göstermez.
+- Fatura dosyası okunamazsa kurulum durur ve **Ayarlar → Onarımlar** dosyanın değiştirilmediğini açıklar. Dosyayı sorundan önce alınmış bir yedekten geri yükleyin veya dosyayı yazan sürümü yeniden kurun; entegrasyon dosyanın yerine hiçbir zaman boş bir defter yazmaz.
+- İstatistikler görünmüyorsa faturanın onaylandığını ve Recorder'ın çalıştığını kontrol edin; HA günlüğünde `energy_ledger` arayın. Başarısız bir yeniden oluşturma her saat yeniden denenir. Sorun ararken çalışan diğer Enerji kaynaklarını değiştirmeyin.
 
-## 7. Test ve geliştirme
+## 7. Yükseltme notları
 
-Depo kökünde sentetik birim ve kontrat testleri:
+HACS ile veya bileşen dosyalarını değiştirerek güncelleyin, ardından HA'yı yeniden başlatıp fatura sayısını ve aylık/yıllık toplamları kontrol edin. Güncellemek için entegrasyonu kaldırıp yeniden eklemeyin. Geri dönmek için güncelleme öncesi yedeği geri yükleyin.
+
+- Kararlı `energy_ledger.<config-entry-id>` saklama anahtarı güncellemelerde korunur.
+- 0.5.1 defterin tamamını doğrular ve Store `1.1`, `1.2` veya `1.3` verisini HA'nın özel, atomik dosya yazımıyla `2.1` biçimine taşır. Eski doğal gaz faturalarının m³ birimi ve miktarı korunur; faturaları yeniden girmeniz gerekmez. Eski sürümler Store 2.1 dosyasını okuyamaz ve sonradan eklenen kWh faturalarını yanlış yorumlamamalıdır.
+- 0.4.2, Store `1.1` ve `1.2` verisini `1.3` biçimine taşıdı.
+- 0.4.1, istatistik projeksiyonunu sürüm 3'e yükseltti; HA açıldıktan sonra 0.3.x/0.4.0 geçmişi dahil yalnız Fatura Defteri istatistiklerini yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur.
+- 0.6.0, ayrı yan menü panelini faturaları ve Enerji kaynaklarını değiştirmeden kaldırdı.
+- Yayımlanmamış: özet sensörler tek cihaz altında çevrilmiş adlar alır. Benzersiz kimlikleri değişmediği için mevcut varlık kimlikleri ve geçmiş korunur.
+
+## 8. Test ve geliştirme
+
+Depo kökünde sentetik birim ve kontrat testlerini çalıştırın:
 
 ```sh
 python -m unittest discover -s tests -v
 ```
 
-Testler düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviri ve import sınırlarını kapsar. Yönetici testleri gerçek sınıfları izole Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon sürüm 2 geçişi, 10 eşzamanlı düzeltme, yeniden başlatma kurtarması, Store yazma ve Recorder hataları doğrulanır. Bunlar canlı Home Assistant kabulü, kapsamlı stres testi veya hassfest sertifikasyonu değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir. Uygulama HA'nın `async_add_external_statistics` API'sini, kümülatif toplamları ve saat başı UTC zamanlarını kullanır.
+Testler düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviriler, aktarım sınırları ve Excel şablonunu kapsar. Yönetici testleri gerçek sınıfları yalıtılmış Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon geçişi, eşzamanlı düzeltmeler, yeniden başlatma kurtarması, Store yazma ve Recorder hataları ile arka planda yeniden oluşturma. Bunlar canlı Home Assistant kabulü veya stres testi değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir.
+
+`tools/build_brand.ps1` marka simgelerini yeniden üretir ve yalnız Windows'ta çalışır (System.Drawing kullanır).
