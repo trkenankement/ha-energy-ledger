@@ -668,7 +668,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.saves, [])
         self.assertEqual(self.stores[-1].data, corrupt)
         self.assertEqual(self.forwarded, [])
-        self.assertNotIn("energy_ledger", self.hass.data)
+        self.assertFalse(hasattr(self.entry, "runtime_data"))
 
     async def test_unreadable_file_and_unknown_version_are_reported_the_same_way(self):
         for failure in (HomeAssistantErrorDouble("JSON decode"), NotImplementedError("version")):
@@ -691,6 +691,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.setup({"records": [], "projection_version": const.PROJECTION_VERSION}))
         self.assertEqual(self.ir.issues, {})
         self.assertEqual(self.forwarded, [const.PLATFORMS])
+        self.assertIsInstance(self.entry.runtime_data, self.namespace["LedgerManager"])
 
 
 if __name__ == "__main__":

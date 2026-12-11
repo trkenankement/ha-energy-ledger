@@ -105,9 +105,12 @@ class EnergyLedgerFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class BillOptions(config_entries.OptionsFlow):
     @property
     def manager(self):
-        return self.hass.data[DOMAIN][self.config_entry.entry_id]
+        return self.config_entry.runtime_data
 
     async def async_step_init(self, user_input=None):
+        if getattr(self.config_entry, "runtime_data", None) is None:
+            # Setup failed (for example an unreadable bill file): see Repairs.
+            return self.async_abort(reason="not_loaded")
         return self.async_show_menu(step_id="init",
             menu_options=["record", "edit", "import_excel", "import", "undo_excel", "delete"])
 

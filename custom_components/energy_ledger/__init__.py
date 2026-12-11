@@ -267,7 +267,7 @@ async def async_setup_entry(hass, entry):
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="corrupt_storage",
                                translation_placeholders=placeholders) from err
     ir.async_delete_issue(hass, DOMAIN, _storage_issue_id(entry))
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = manager
+    entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if migration_needed:
         entry.async_on_unload(async_at_started(hass, manager.migrate_projection))
@@ -276,7 +276,4 @@ async def async_setup_entry(hass, entry):
 
 
 async def async_unload_entry(hass, entry):
-    if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        hass.data[DOMAIN].pop(entry.entry_id)
-        return True
-    return False
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

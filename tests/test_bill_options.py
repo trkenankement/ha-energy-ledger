@@ -102,9 +102,8 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.manager = SimpleNamespace(records=[], currency="TRY", tz=ZoneInfo("Europe/Istanbul"),
                                        save_records=AsyncMock(), save_record=AsyncMock(),
                                        delete_record=AsyncMock(), undo_excel_import=AsyncMock())
-        self.flow.hass = SimpleNamespace(data={"energy_ledger": {"fixture": self.manager}},
-                                        config=SimpleNamespace(language="en"), async_add_executor_job=schedule)
-        self.flow.config_entry = SimpleNamespace(entry_id="fixture")
+        self.flow.hass = SimpleNamespace(config=SimpleNamespace(language="en"), async_add_executor_job=schedule)
+        self.flow.config_entry = SimpleNamespace(entry_id="fixture", runtime_data=self.manager)
 
     async def test_excel_is_native_and_explicitly_confirmed(self):
         self.assertIn("import_excel", (await self.flow.async_step_init())["menu_options"])
@@ -120,6 +119,10 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.assertEqual(args[0][0]["consumption"], "224.67")
         self.assertIn(("gas", "2026-11"), kwargs["reviewed"])
         self.assertIs(kwargs["track_excel"], True)
+
+    async def test_options_explain_an_entry_that_did_not_load(self):
+        self.flow.config_entry = SimpleNamespace(entry_id="fixture")
+        self.assertEqual(await self.flow.async_step_init(), {"type": "abort", "reason": "not_loaded"})
 
     async def test_text_import_does_not_create_undo_journal(self):
         await self.flow.async_step_import({"bills": DATA})

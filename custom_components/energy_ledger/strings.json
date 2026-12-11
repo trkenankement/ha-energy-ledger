@@ -141,7 +141,8 @@
       "undo_unavailable": "There is no Excel import to undo.",
       "undo_no_applicable": "All {skipped} records have changed since import. There is nothing left to undo.",
       "undo_changed": "The import or its records changed while you were reviewing it. Reopen Undo to review again.",
-      "write_unverified": "The write could not be verified. Check the current records before trying again."
+      "write_unverified": "The write could not be verified. Check the current records before trying again.",
+      "not_loaded": "Energy Ledger is not loaded, so bills cannot be changed. Check Settings > Repairs and the log."
     }
   },
   "exceptions": {
@@ -153,6 +154,36 @@
     "corrupt_storage": {
       "title": "Energy Ledger cannot read its bill file",
       "description": "The bill file `{path}` could not be read, or it holds data this version does not recognise. Energy Ledger did not change or overwrite it, and your Energy statistics were not removed.\n\nRestore the file from a backup made before the problem, or reinstall the release that last wrote it, then restart Home Assistant."
+    }
+  },
+  "device": {
+    "ledger": {
+      "name": "Energy Ledger"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "electricity_consumption": {
+        "name": "Electricity consumption (all bills)"
+      },
+      "electricity_cost": {
+        "name": "Electricity amount (all bills)"
+      },
+      "gas_consumption": {
+        "name": "Natural gas consumption (m³)"
+      },
+      "gas_consumption_kwh": {
+        "name": "Natural gas consumption (kWh)"
+      },
+      "gas_cost": {
+        "name": "Natural gas amount (all bills)"
+      },
+      "water_consumption": {
+        "name": "Water consumption (all bills)"
+      },
+      "water_cost": {
+        "name": "Water amount (all bills)"
+      }
     }
   }
 }

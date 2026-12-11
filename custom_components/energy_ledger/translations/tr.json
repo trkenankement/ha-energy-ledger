@@ -141,7 +141,8 @@
       "undo_unavailable": "Geri alınabilecek bir Excel aktarımı yok.",
       "undo_no_applicable": "Bu aktarımdaki {skipped} kayıt sonradan değiştirildi; geri alınabilecek kayıt kalmadı.",
       "undo_changed": "Aktarım veya ilgili kayıtlar inceleme sırasında değişti. Geri alma işlemini yeniden açın.",
-      "write_unverified": "Kayıt işlemi doğrulanamadı. Tekrar denemeden önce güncel faturaları kontrol edin."
+      "write_unverified": "Kayıt işlemi doğrulanamadı. Tekrar denemeden önce güncel faturaları kontrol edin.",
+      "not_loaded": "Fatura Defteri yüklü olmadığı için faturalar değiştirilemiyor. Ayarlar > Onarımlar bölümünü ve günlüğü kontrol edin."
     }
   },
   "exceptions": {
@@ -153,6 +154,36 @@
     "corrupt_storage": {
       "title": "Fatura Defteri fatura dosyasını okuyamıyor",
       "description": "`{path}` fatura dosyası okunamadı ya da bu sürümün tanımadığı veriler içeriyor. Fatura Defteri dosyayı değiştirmedi, üzerine yazmadı; Enerji istatistikleriniz de silinmedi.\n\nDosyayı sorundan önce alınmış bir yedekten geri yükleyin ya da dosyayı en son yazan sürümü yeniden kurun, ardından Home Assistant'ı yeniden başlatın."
+    }
+  },
+  "device": {
+    "ledger": {
+      "name": "Fatura Defteri"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "electricity_consumption": {
+        "name": "Elektrik tüketimi (tüm kayıtlar)"
+      },
+      "electricity_cost": {
+        "name": "Elektrik tutarı (tüm kayıtlar)"
+      },
+      "gas_consumption": {
+        "name": "Doğal gaz tüketimi (m³)"
+      },
+      "gas_consumption_kwh": {
+        "name": "Doğal gaz tüketimi (kWh)"
+      },
+      "gas_cost": {
+        "name": "Doğal gaz tutarı (tüm kayıtlar)"
+      },
+      "water_consumption": {
+        "name": "Su tüketimi (tüm kayıtlar)"
+      },
+      "water_cost": {
+        "name": "Su tutarı (tüm kayıtlar)"
+      }
     }
   }
 }

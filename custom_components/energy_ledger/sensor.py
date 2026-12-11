@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN, SIGNAL_UPDATED
@@ -9,7 +10,7 @@ from .ledger import GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, row_unit
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    manager = hass.data[DOMAIN][entry.entry_id]
+    manager = entry.runtime_data
     entities = [BillSensor(manager, kind, metric)
                 for kind in KINDS for metric in ("consumption", "cost")]
     entities.append(BillSensor(manager, "gas", GAS_ENERGY_METRIC))
@@ -18,14 +19,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class BillSensor(SensorEntity):
     _attr_should_poll = False
+    _attr_has_entity_name = True
 
     def __init__(self, manager, kind, metric):
         self.manager, self.kind, self.metric = manager, kind, metric
+        # Unchanged unique IDs keep existing entity IDs and their history.
         self._attr_unique_id = f"{DOMAIN}_{kind}_{metric}"
-        self._attr_name = f"Energy Ledger {kind} {metric}"
+        self._attr_translation_key = f"{kind}_{metric}"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, manager.entry.entry_id)}, entry_type=DeviceEntryType.SERVICE,
+            translation_key="ledger")
         if metric == "cost":
             self._attr_native_unit_of_measurement = manager.currency
             self._attr_device_class = SensorDeviceClass.MONETARY
+            self._attr_suggested_display_precision = 2
         elif metric == GAS_ENERGY_METRIC:
             self._attr_native_unit_of_measurement = GAS_ENERGY_UNIT
             self._attr_device_class = SensorDeviceClass.ENERGY
