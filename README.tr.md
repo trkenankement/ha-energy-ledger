@@ -190,4 +190,6 @@ python -m unittest discover -s tests -v
 
 Testler düzeltme, tekrar giriş, silme, bağımsız aylık toplamlar, hatalı girdiler, seyrek uzun geçmiş, tamamlanmamış saat, saat dilimi penceresi, saklanan kayıt bütünlüğü, çeviriler, aktarım sınırları ve Excel şablonunu kapsar. Yönetici testleri gerçek sınıfları yalıtılmış Store ve SQLite Recorder test nesneleriyle çalıştırır: eski saatlik noktalar, geçmiş aya aktarım, projeksiyon geçişi, eşzamanlı düzeltmeler, yeniden başlatma kurtarması, Store yazma ve Recorder hataları ile arka planda yeniden oluşturma. Bunlar canlı Home Assistant kabulü veya stres testi değildir. Kaynak kodundaki ağ sınırı testi paket yakalama değildir.
 
+GitHub Actions her gönderimde Home Assistant'ın `hassfest` denetimini ve HACS doğrulamasını da çalıştırır; iki eylem de belirli bir commit'e sabitlenmiştir.
+
 `tools/build_brand.ps1` marka simgelerini yeniden üretir ve yalnız Windows'ta çalışır (System.Drawing kullanır).

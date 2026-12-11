@@ -27,7 +27,8 @@
       "unsupported_timezone": "Timezone must use whole-hour UTC offsets throughout the supported 120-month entry window."
     },
     "abort": {
-      "already_configured": "Energy Ledger is already configured."
+      "already_configured": "Energy Ledger is already configured.",
+      "single_instance_allowed": "Energy Ledger is already set up. Only one ledger is allowed."
     }
   },
   "options": {

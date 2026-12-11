@@ -27,7 +27,8 @@
       "unsupported_timezone": "Saat diliminin desteklenen 120 aylık giriş aralığının tamamında tam saat UTC ofsetleri kullanması gerekir."
     },
     "abort": {
-      "already_configured": "Bu hane için fatura takibi zaten kurulmuş."
+      "already_configured": "Bu hane için fatura takibi zaten kurulmuş.",
+      "single_instance_allowed": "Fatura Defteri zaten kurulu. Yalnız bir defter eklenebilir."
     }
   },
   "options": {

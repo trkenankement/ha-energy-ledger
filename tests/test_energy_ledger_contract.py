@@ -45,6 +45,18 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("async_register_command", (COMPONENT / "__init__.py").read_text())
         self.assertTrue(manifest["config_flow"])
 
+    def test_manifest_follows_hassfest_conventions(self):
+        manifest = json.loads((COMPONENT / "manifest.json").read_text())
+        keys = list(manifest)
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+        self.assertEqual(manifest["iot_class"], "calculated")
+        self.assertIs(manifest["single_config_entry"], True)
+        self.assertIn("version", manifest)
+        for path in [COMPONENT / "strings.json", *(COMPONENT / "translations").glob("*.json")]:
+            strings = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIn("single_instance_allowed", strings["config"]["abort"])
+
     def test_translations_have_same_structure_and_placeholders(self):
         def shape(value):
             if isinstance(value, dict):
@@ -138,6 +150,12 @@ class ContractTests(unittest.TestCase):
                      if line.strip().startswith("- uses:")):
             reference = line.split("@", 1)[1].split()[0]
             self.assertRegex(reference, r"^[0-9a-f]{40}$")
+
+    def test_ci_validates_with_hassfest_and_hacs(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        self.assertIn("home-assistant/actions/hassfest@", workflow)
+        self.assertIn("hacs/action@", workflow)
+        self.assertIn("category: integration", workflow)
 
 
 if __name__ == "__main__":

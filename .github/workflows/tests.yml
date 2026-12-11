@@ -16,3 +16,23 @@ jobs:
         with:
           python-version: '3.14'
       - run: python -m unittest discover -s tests -v
+  hassfest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # home-assistant/actions publishes no release tags; pinned to master.
+      - uses: home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235 # master
+  hacs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # hacs/action reads the repository itself through the GitHub API.
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: integration
+          # Brand icons ship inside the integration (custom_components/energy_ledger/brand),
+          # not in home-assistant/brands.
+          ignore: brands

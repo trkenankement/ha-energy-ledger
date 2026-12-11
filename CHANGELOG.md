@@ -14,6 +14,7 @@
 - Summary sensors have translated names (for example "Elektrik tüketimi (tüm kayıtlar)", "Doğal gaz tüketimi (kWh)") and are grouped under one "Fatura Defteri" / "Energy Ledger" service device. Amounts show two decimals. Unique IDs are unchanged, so existing entity IDs and history stay. The manager is kept in the config entry's runtime data; the Configure menu explains when the integration is not loaded.
 - Reviews in Turkish show numbers with a decimal comma and the currency symbol (for example "12,5 m³ · 240,00 ₺"). The undo review lists restored and removed bills under translated headings. The delete list uses the same newest-first drop-down as the edit list. Add bill suggests the previous month and the kind entered last (Electricity at first).
 - README and README.tr: a five-step HACS quick start, a table of accepted Excel/text names, ready-to-paste monthly statistics-graph cards, "set the view to Month or Year", a placeholder list of screenshots to add, upgrade notes and a note that the brand script runs only on Windows.
+- Manifest: keys in hassfest order, `iot_class` is `calculated` (bills are entered by hand, nothing is polled or pushed) and `single_config_entry` is set, so Home Assistant itself refuses a second ledger with a translated message. CI runs hassfest and the HACS action, pinned by commit SHA.
 
 ## 0.6.1
 
