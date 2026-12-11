@@ -1,6 +1,8 @@
 # Changelog
 
-## Yayımlanmamış / Unreleased
+## 0.7.0
+
+0.6.1 was not published as a release; its changes ship in 0.7.0.
 
 - A Recorder error or timeout after a bill was saved no longer shows "could not be verified" or "Unknown error". Statistics are rebuilt in the background and retried hourly; only a real Store write problem reports "write could not be verified", in every confirmation step.
 - Every save is read back and verified, not only saves that involve an Excel undo journal.
