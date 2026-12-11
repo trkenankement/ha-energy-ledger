@@ -190,6 +190,13 @@ python -m unittest discover -s tests -v
 
 Tests cover corrections, repeated entry, deletion, independent monthly totals, malformed input, sparse long history, incomplete hours, time zone windows, stored-row integrity, translations, import boundaries and the Excel template. Manager regressions execute the real manager classes against isolated Store and SQLite Recorder doubles: old hourly tails, backdated baselines, projection migration, concurrent corrections, restart recovery, failed Store writes, failed Recorder operations and background rebuilds. These tests are not live Home Assistant acceptance or a stress test. Source-level no-network tests are not packet capture.
 
+Smoke tests in `tests_ha/` set the integration up in a real Home Assistant 2026.10.0 with an in-memory Recorder, record one bill through the Configure menu and unload it. They need `pytest-homeassistant-custom-component` (Python 3.14) and run in CI:
+
+```sh
+pip install pytest-homeassistant-custom-component==0.13.371
+cd tests_ha && python -m pytest -v
+```
+
 GitHub Actions also runs Home Assistant's `hassfest` and the HACS validation on every push; both actions are pinned to a commit.
 
 `tools/build_brand.ps1` regenerates the brand icons and is Windows-only (it uses System.Drawing).

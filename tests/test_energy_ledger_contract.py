@@ -157,6 +157,14 @@ class ContractTests(unittest.TestCase):
         self.assertIn("hacs/action@", workflow)
         self.assertIn("category: integration", workflow)
 
+    def test_ci_runs_home_assistant_smoke_tests_with_pinned_harness(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        self.assertRegex(workflow, r"pytest-homeassistant-custom-component==\d+\.\d+\.\d+")
+        self.assertIn("working-directory: tests_ha", workflow)
+        smoke = (ROOT / "tests_ha" / "test_smoke.py").read_text(encoding="utf-8")
+        self.assertIn("single_instance_allowed", smoke)
+        self.assertIn('"next_step_id": "record"', smoke)
+
 
 if __name__ == "__main__":
     unittest.main()
