@@ -1,25 +1,74 @@
-"""Smoke tests against a real Home Assistant: setup, one bill, unload."""
+"""Smoke tests against a real Home Assistant: setup, one bill, restart, repair, unload."""
 from datetime import timedelta
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 from homeassistant.components.recorder import get_instance
-from homeassistant.components.recorder.statistics import get_metadata
+from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.recorder.common import (
     async_wait_recording_done,
 )
 
-from custom_components.energy_ledger.const import DOMAIN
+from custom_components.energy_ledger.const import (DOMAIN, PROJECTION_VERSION,
+                                                   STORAGE_MINOR_VERSION, STORAGE_VERSION)
 
+COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN
+# Read at import time: file I/O inside a test would run in the event loop.
+STRINGS = json.loads((COMPONENT / "strings.json").read_text(encoding="utf-8"))
 SENSOR_UNIQUE_IDS = {
     f"{DOMAIN}_{kind}_{metric}"
     for kind in ("electricity", "gas", "water")
     for metric in ("consumption", "cost")
 } | {f"{DOMAIN}_gas_consumption_kwh"}
+ELECTRICITY_IDS = {f"{DOMAIN}:electricity_consumption", f"{DOMAIN}:electricity_cost"}
+
+
+def previous_month():
+    return (dt_util.now().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+
+def add_entry(hass):
+    entry = MockConfigEntry(domain=DOMAIN, title="Energy Ledger", unique_id=DOMAIN,
+                            data={"currency": "TRY", "timezone": hass.config.time_zone})
+    entry.add_to_hass(hass)
+    return entry
+
+
+def store_ledger(hass_storage, entry, data):
+    key = f"{DOMAIN}.{entry.entry_id}"
+    hass_storage[key] = {"version": STORAGE_VERSION, "minor_version": STORAGE_MINOR_VERSION,
+                         "key": key, "data": data}
+    return key
+
+
+async def electricity_statistics(hass):
+    """Return the metadata and the latest hourly sums of the electricity series."""
+    await async_wait_recording_done(hass)
+    instance = get_instance(hass)
+    metadata = await instance.async_add_executor_job(
+        lambda: get_metadata(hass, statistic_ids=ELECTRICITY_IDS))
+    rows = await instance.async_add_executor_job(
+        statistics_during_period, hass, dt_util.utcnow() - timedelta(days=400), None,
+        ELECTRICITY_IDS, "hour", None, {"sum"})
+    sums = {statistic_id: rows[statistic_id][-1]["sum"] for statistic_id in rows}
+    return metadata, sums
+
+
+def entity_state(hass, unique_id):
+    entity_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, unique_id)
+    return hass.states.get(entity_id)
 
 
 async def test_user_flow_creates_one_entry(hass):
@@ -37,9 +86,7 @@ async def test_user_flow_creates_one_entry(hass):
 
 
 async def test_setup_record_bill_and_unload(hass):
-    entry = MockConfigEntry(domain=DOMAIN, title="Energy Ledger", unique_id=DOMAIN,
-                            data={"currency": "TRY", "timezone": hass.config.time_zone})
-    entry.add_to_hass(hass)
+    entry = add_entry(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
@@ -48,8 +95,14 @@ async def test_setup_record_bill_and_unload(hass):
     entities = er.async_entries_for_config_entry(registry, entry.entry_id)
     assert {entity.unique_id for entity in entities} == SENSOR_UNIQUE_IDS
     assert len({entity.device_id for entity in entities}) == 1
+    # Device and entity names come from the translation keys.
+    device = dr.async_get(hass).async_get(entities[0].device_id)
+    assert device.name == "Energy Ledger"
+    assert device.entry_type is dr.DeviceEntryType.SERVICE
+    state = entity_state(hass, f"{DOMAIN}_electricity_consumption")
+    assert state.attributes["friendly_name"] == "Energy Ledger Electricity consumption (all bills)"
 
-    month = (dt_util.now().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    month = previous_month()
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.MENU
     result = await hass.config_entries.options.async_configure(
@@ -63,22 +116,96 @@ async def test_setup_record_bill_and_unload(hass):
     result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
-    # The statistics rebuild runs as a config entry background task.
-    await hass.async_block_till_done(wait_background_tasks=True)
-    await async_wait_recording_done(hass)
-
-    entity_id = registry.async_get_entity_id(
-        "sensor", DOMAIN, f"{DOMAIN}_electricity_consumption")
-    state = hass.states.get(entity_id)
+    # The summary sensor follows the saved bill at once.
+    state = entity_state(hass, f"{DOMAIN}_electricity_consumption")
     assert float(state.state) == 12.5
     assert state.attributes["bill_count"] == 1
     assert state.attributes["latest_month"] == month
 
-    metadata = await get_instance(hass).async_add_executor_job(
-        lambda: get_metadata(hass, statistic_ids={
-            f"{DOMAIN}:electricity_consumption", f"{DOMAIN}:electricity_cost"}))
-    assert set(metadata) == {f"{DOMAIN}:electricity_consumption", f"{DOMAIN}:electricity_cost"}
+    # The statistics rebuild runs as a config entry background task.
+    await hass.async_block_till_done(wait_background_tasks=True)
+    metadata, sums = await electricity_statistics(hass)
+    assert set(metadata) == ELECTRICITY_IDS
+    meta = metadata[f"{DOMAIN}:electricity_consumption"][1]
+    assert (meta["source"], meta["unit_of_measurement"], meta["unit_class"], meta["has_sum"]) == (
+        DOMAIN, "kWh", "energy", True)
+    assert metadata[f"{DOMAIN}:electricity_cost"][1]["unit_of_measurement"] == "TRY"
+    assert sums == {f"{DOMAIN}:electricity_consumption": 12.5, f"{DOMAIN}:electricity_cost": 240}
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_restart_rebuilds_statistics_after_home_assistant_starts(hass, hass_storage):
+    """A ledger from an older projection is rebuilt once HA has started."""
+    month = previous_month()
+    entry = add_entry(hass)
+    key = store_ledger(hass_storage, entry, {
+        "records": [{"kind": "electricity", "month": month, "unit": "kWh",
+                     "consumption": "30", "cost": "450", "deleted": False}],
+        "projection_version": PROJECTION_VERSION - 1,
+    })
+    hass.set_state(CoreState.not_running)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert float(entity_state(hass, f"{DOMAIN}_electricity_cost").state) == 450
+    # Nothing is rebuilt before Home Assistant has started.
+    assert hass_storage[key]["data"]["projection_version"] == PROJECTION_VERSION - 1
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    _, sums = await electricity_statistics(hass)
+    assert sums == {f"{DOMAIN}:electricity_consumption": 30, f"{DOMAIN}:electricity_cost": 450}
+    assert hass_storage[key]["data"]["projection_version"] == PROJECTION_VERSION
+    assert hass_storage[key]["data"]["records"][0]["consumption"] == "30"
+
+
+@pytest.mark.expected_log("could not be read")
+async def test_unreadable_ledger_fails_setup_with_translated_repair(hass, hass_storage):
+    entry = add_entry(hass)
+    key = store_ledger(hass_storage, entry, {"records": "not a list"})
+    path = f".storage/{key}"
+
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    # Home Assistant drops the trailing full stop of translated exception messages.
+    assert entry.reason == (f"The bill file {path} could not be read. It was not changed; "
+                            "see Settings > Repairs")
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, f"corrupt_storage_{entry.entry_id}")
+    assert issue is not None
+    assert (issue.translation_key, issue.is_fixable, issue.severity) == (
+        "corrupt_storage", False, ir.IssueSeverity.ERROR)
+    assert issue.translation_placeholders == {"path": path}
+    # The unreadable file is left exactly as it was.
+    assert hass_storage[key]["data"] == {"records": "not a list"}
+
+    # The options flow explains why bills cannot be changed.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_loaded"
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+async def test_translations_load_for_every_category(hass, language):
+    """Home Assistant's own loader finds every string the integration refers to."""
+    loaded = {}
+    for category in ("title", "config", "options", "selector", "exceptions", "issues",
+                     "device", "entity"):
+        loaded |= await async_get_translations(hass, language, category, [DOMAIN])
+
+    def flatten(data, prefix):
+        for name, value in data.items():
+            if isinstance(value, dict):
+                yield from flatten(value, f"{prefix}.{name}")
+            else:
+                yield f"{prefix}.{name}"
+
+    expected = set(flatten(STRINGS, f"component.{DOMAIN}"))
+    assert expected <= set(loaded)
+    assert all(loaded[key].strip() for key in expected)
+    if language == "tr":
+        assert loaded[f"component.{DOMAIN}.device.ledger.name"] == "Fatura Defteri"
