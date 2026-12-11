@@ -14,6 +14,14 @@ MAX_IMPORT_RECORDS = MAX_MONTHS * len(KINDS)
 MAX_STORED_RECORDS = 10_000
 
 
+class LedgerWriteUnverified(Exception):
+    """The ledger file may not hold the confirmed change; memory was not updated.
+
+    Deliberately not an OSError: a Recorder timeout is an OSError subclass and
+    must never be reported to the user as an unverified bill write.
+    """
+
+
 def parse_import(text, now, tz):
     """Parse bounded, explicitly unit-labelled semicolon-separated input."""
     if not isinstance(text, str) or not text.strip() or len(text) > 65536:

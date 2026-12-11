@@ -2,6 +2,7 @@
 import asyncio
 from copy import deepcopy
 from functools import partial
+import logging
 from zoneinfo import ZoneInfo
 
 from homeassistant.components.recorder.statistics import async_add_external_statistics
@@ -15,10 +16,12 @@ from homeassistant.util import dt as dt_util
 
 from .const import (DOMAIN, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
                     STORAGE_MINOR_VERSION, STORAGE_VERSION)
-from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, invalidate_excel_undo,
-                     merge_records, migrate_storage_data, new_excel_undo, remove,
-                     require_reviewed_versions, restore_excel_undo, row_unit, statistics, upsert,
-                     validate_record, validate_storage_data)
+from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, LedgerWriteUnverified,
+                     invalidate_excel_undo, merge_records, migrate_storage_data, new_excel_undo,
+                     remove, require_reviewed_versions, restore_excel_undo, row_unit, statistics,
+                     upsert, validate_record, validate_storage_data)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class LedgerStore(Store):
@@ -48,6 +51,7 @@ class LedgerManager:
         self.currency = entry.data["currency"]
         self.projected = {}
         self.projection_ready = False
+        self._rebuild_task = None
 
     async def load(self):
         stored = await self.store.async_load()
@@ -200,21 +204,47 @@ class LedgerManager:
         # Persist both authoritative bills and undo in the same atomic write,
         # before clearing Recorder. An interrupted projection can be retried.
         data = self._storage_data(records, journal)
-        await self.store.async_save(data)
+        try:
+            await self.store.async_save(data)
+        except OSError as err:
+            raise LedgerWriteUnverified("Ledger Store write failed") from err
         # HA's Store may log a write failure rather than raise. Verify changes
         # affecting undo before treating the new journal and bills as committed.
         if (journal is not None or self.excel_undo is not None) and (
                 await self.store.async_load() != data):
-            raise OSError("Ledger Store write could not be verified")
+            raise LedgerWriteUnverified("Ledger Store write could not be verified")
         self.records = deepcopy(records)
         self.excel_undo = deepcopy(journal)
         self.projection_ready = False
-        try:
-            if self.hass.is_running:
+        # The bills are durable from here on. Summary states follow the ledger
+        # at once; Recorder statistics are a rebuildable projection and must
+        # never turn a successful save into an error shown to the user.
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        if self.hass.is_running:
+            self._schedule_rebuild()
+
+    def _schedule_rebuild(self):
+        """Rebuild statistics after the caller releases the lock.
+
+        A task still waiting for the lock will see the newest bills, so one
+        pending task is enough for any number of commits.
+        """
+        if self._rebuild_task is not None and not self._rebuild_task.done():
+            return
+        self._rebuild_task = self.entry.async_create_background_task(
+            self.hass, self._rebuild_in_background(), f"{DOMAIN} statistics rebuild")
+
+    async def _rebuild_in_background(self):
+        async with self.lock:
+            if self.projection_ready:
+                return
+            try:
                 await self._rebuild_projection()
-        finally:
-            # Summary states follow the durable ledger even if Recorder fails.
-            async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+            except Exception:  # Broad on purpose: any failure is retried hourly.
+                # The Store still lacks the projection marker, so the next
+                # hourly refresh or restart retries the complete rebuild.
+                _LOGGER.exception("Energy Ledger statistics rebuild failed; it will be retried "
+                                  "at the next hourly refresh. Saved bills are not affected")
 
 
 async def async_setup_entry(hass, entry):

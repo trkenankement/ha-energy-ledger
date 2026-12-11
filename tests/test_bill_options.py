@@ -93,10 +93,11 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
             spec = spec_from_file_location("bill_options_test.config_flow", COMPONENT / "config_flow.py")
             flow = module_from_spec(spec)
             spec.loader.exec_module(flow)
+        self.module = flow
         self.flow = flow.BillOptions()
         self.manager = SimpleNamespace(records=[], currency="TRY", tz=ZoneInfo("Europe/Istanbul"),
                                        save_records=AsyncMock(), save_record=AsyncMock(),
-                                       undo_excel_import=AsyncMock())
+                                       delete_record=AsyncMock(), undo_excel_import=AsyncMock())
         self.flow.hass = SimpleNamespace(data={"energy_ledger": {"fixture": self.manager}},
                                         config=SimpleNamespace(language="en"), async_add_executor_job=schedule)
         self.flow.config_entry = SimpleNamespace(entry_id="fixture")
@@ -241,12 +242,29 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.manager.records = [dict(GAS), dict(WATER)]
         self.manager.preview_excel_undo = lambda: {"token": "fixture", "changes": [
             {"before": None, "after": WATER}], "skipped": 0}
-        await self.flow.async_step_edit({"record": "gas:2026-11"})
-        await self.flow.async_step_edit_record({"consumption": "130", "cost": "219"})
-        await self.flow.async_step_import_excel({"workbook": "fixture"})
-        await self.flow.async_step_undo_excel()
-        for fn, save in ((self.flow.async_step_edit_confirm, self.manager.save_record),
-                         (self.flow.async_step_import_confirm, self.manager.save_records),
-                         (self.flow.async_step_undo_excel, self.manager.undo_excel_import)):
-            save.side_effect = OSError("private storage file details")
-            self.assertEqual(await fn({}), {"type": "abort", "reason": "write_unverified"})
+        unverified = self.module.LedgerWriteUnverified
+        self.assertFalse(issubclass(unverified, OSError))
+        steps = (
+            (lambda: self.flow.async_step_edit({"record": "gas:2026-11"}),
+             lambda: self.flow.async_step_edit_record({"consumption": "130", "cost": "219"}),
+             self.flow.async_step_edit_confirm, self.manager.save_record),
+            (lambda: self.flow.async_step_record({"kind": "water", "month": "2026-11",
+                                                  "consumption": "5", "cost": "90"}),
+             None, self.flow.async_step_confirm, self.manager.save_record),
+            (lambda: self.flow.async_step_delete({"record": "water:2026-10"}),
+             None, self.flow.async_step_delete_confirm, self.manager.delete_record),
+            (lambda: self.flow.async_step_import_excel({"workbook": "fixture"}),
+             None, self.flow.async_step_import_confirm, self.manager.save_records),
+            (self.flow.async_step_undo_excel, None,
+             self.flow.async_step_undo_excel, self.manager.undo_excel_import),
+        )
+        for open_form, fill, confirm, save in steps:
+            with self.subTest(step=confirm.__name__):
+                await open_form()
+                if fill:
+                    await fill()
+                save.side_effect = unverified("private storage file details")
+                result = await confirm({})
+                self.assertEqual(result, {"type": "abort", "reason": "write_unverified"})
+                self.assertNotIn("private", repr(result))
+                save.side_effect = None

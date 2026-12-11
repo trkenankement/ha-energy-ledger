@@ -1,5 +1,9 @@
 # Changelog
 
+## Yayımlanmamış / Unreleased
+
+- A Recorder error or timeout after a bill was saved no longer shows "could not be verified" or "Unknown error". Statistics are rebuilt in the background and retried hourly; only a real Store write problem reports "write could not be verified", in every confirmation step.
+
 ## 0.6.1
 
 - Select an existing bill and edit its prefilled values with an explicit old/new review.

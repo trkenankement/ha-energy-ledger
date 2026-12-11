@@ -6,8 +6,8 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN
-from .ledger import (GAS_ENERGY_UNIT, parse_import, record_versions, row_unit,
-                     validate_record, validate_timezone)
+from .ledger import (GAS_ENERGY_UNIT, LedgerWriteUnverified, parse_import, record_versions,
+                     row_unit, validate_record, validate_timezone)
 
 from .xlsx_import import parse_xlsx
 
@@ -144,7 +144,7 @@ class BillOptions(config_entries.OptionsFlow):
                 if str(err) == "record_changed":
                     return self.async_abort(reason="edit_changed")
                 errors["base"] = str(err)
-            except OSError:
+            except LedgerWriteUnverified:
                 return self.async_abort(reason="write_unverified")
             else:
                 return self.async_create_entry(title="", data={})
@@ -161,7 +161,7 @@ class BillOptions(config_entries.OptionsFlow):
                 if str(err) not in {"undo_changed", "undo_unavailable"}:
                     raise
                 return self.async_abort(reason=str(err))
-            except OSError:
+            except LedgerWriteUnverified:
                 return self.async_abort(reason="write_unverified")
             return self.async_create_entry(title="", data={})
         try:
@@ -231,7 +231,7 @@ class BillOptions(config_entries.OptionsFlow):
                     await self.manager.save_records(self.pending_batch, reviewed=self.batch_reviewed)
             except ValueError as err:
                 errors["base"] = str(err)
-            except OSError:
+            except LedgerWriteUnverified:
                 return self.async_abort(reason="write_unverified")
             else:
                 return self.async_create_entry(title="", data={})
@@ -279,6 +279,8 @@ class BillOptions(config_entries.OptionsFlow):
                 await self.manager.save_record(self.pending, reviewed=self.single_reviewed)
             except ValueError as err:
                 errors["base"] = str(err)
+            except LedgerWriteUnverified:
+                return self.async_abort(reason="write_unverified")
             else:
                 return self.async_create_entry(title="", data={})
         row = self.pending
@@ -315,6 +317,8 @@ class BillOptions(config_entries.OptionsFlow):
                 await self.manager.delete_record(*key, reviewed=self.delete_reviewed)
             except ValueError as err:
                 errors["base"] = str(err)
+            except LedgerWriteUnverified:
+                return self.async_abort(reason="write_unverified")
             else:
                 return self.async_create_entry(title="", data={})
         row = next((r for r in self.manager.records

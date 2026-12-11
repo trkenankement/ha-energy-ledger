@@ -10,6 +10,7 @@ from copy import deepcopy
 from functools import partial
 from datetime import datetime, timedelta
 import importlib.util
+import logging
 from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
@@ -127,6 +128,7 @@ def manager_class(hass):
         "async_add_external_statistics": hass.recorder.import_statistics,
         "StatisticMeanType": SimpleNamespace(NONE=0),
         "async_dispatcher_send": lambda _hass, signal: hass.notifications.append(signal),
+        "_LOGGER": logging.getLogger("energy_ledger_test"),
     }
     namespace.update({name: value for name, value in vars(ledger).items() if not name.startswith("_")})
     namespace.update({name: value for name, value in vars(const).items() if name.isupper()})
@@ -134,14 +136,49 @@ def manager_class(hass):
     return namespace["LedgerManager"]
 
 
+class EntryDouble(SimpleNamespace):
+    """Track background tasks like ConfigEntry.async_create_background_task."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.tasks = []
+
+    def async_create_background_task(self, _hass, target, name):
+        task = asyncio.get_running_loop().create_task(target, name=name)
+        self.tasks.append(task)
+        return task
+
+
 class ProjectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.hass = HassDouble()
-        self.manager_type = manager_class(self.hass)
-        self.entry = SimpleNamespace(entry_id="synthetic", data={"timezone": "Europe/Istanbul", "currency": "TRY"})
+        self.raw_manager_type = manager_class(self.hass)
+        self.manager_type = self.settling(self.raw_manager_type)
+        self.entry = EntryDouble(entry_id="synthetic", data={"timezone": "Europe/Istanbul", "currency": "TRY"})
         self.manager = self.manager_type(self.hass, self.entry)
         await self.manager.load()
         await self.manager.migrate_projection(self.hass)
+
+    def settling(self, base):
+        """Most tests check statistics right after a commit: wait for the rebuild."""
+        test = self
+
+        class Settled(base):
+            pass
+
+        for name in ("save_record", "save_records", "delete_record", "undo_excel_import"):
+            async def method(manager, *args, _name=name, **kwargs):
+                try:
+                    return await getattr(base, _name)(manager, *args, **kwargs)
+                finally:
+                    await test.settle()
+            setattr(Settled, name, method)
+        return Settled
+
+    async def settle(self):
+        """Wait for statistics rebuilds that commits scheduled in the background."""
+        while pending := [task for task in self.entry.tasks if not task.done()]:
+            await asyncio.gather(*pending)
 
     async def asyncTearDown(self):
         self.hass.recorder.db.close()
@@ -264,8 +301,8 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_clear_failure_persists_dirty_ledger_and_hourly_refresh_recovers(self):
         await self.seed_two_months_with_old_hourly_tails()
         self.hass.recorder.fail_clear = True
-        with self.assertRaisesRegex(RuntimeError, "clear failed"):
-            await self.save("2026-01", 200)
+        with self.assertLogs("energy_ledger_test", "ERROR"):
+            await self.save("2026-01", 200)  # Saved bills are not reported as failed.
         self.assertNotIn("projection_version", self.manager.store.data)
         self.assertFalse(self.manager.projection_ready)
         self.assertEqual(self.manager.store.data["records"][0]["consumption"], "200")
@@ -278,7 +315,7 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_restart_recovers_a_dirty_projection_after_startup(self):
         await self.seed_two_months_with_old_hourly_tails()
         self.hass.recorder.fail_clear = True
-        with self.assertRaises(RuntimeError):
+        with self.assertLogs("energy_ledger_test", "ERROR"):
             await self.save("2026-01", 200)
         restarted = self.manager_type(self.hass, self.entry)
         restarted.store.data = deepcopy(self.manager.store.data)
@@ -304,7 +341,7 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_recorder_drain_failure_is_retried(self):
         await self.seed_two_months_with_old_hourly_tails()
         self.hass.recorder.fail_drain = True
-        with self.assertRaisesRegex(RuntimeError, "drain failed"):
+        with self.assertLogs("energy_ledger_test", "ERROR"):
             await self.save("2026-01", 200)
         self.assertNotIn("projection_version", self.manager.store.data)
         await self.manager.refresh(None)
@@ -313,7 +350,7 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_final_marker_write_failure_is_retried(self):
         await self.seed_two_months_with_old_hourly_tails()
         self.manager.store.fail_clean_save = True
-        with self.assertRaisesRegex(OSError, "marker write failed"):
+        with self.assertLogs("energy_ledger_test", "ERROR"):
             await self.save("2026-01", 200)
         self.assertNotIn("projection_version", self.manager.store.data)
         self.assertFalse(self.manager.projection_ready)
@@ -325,8 +362,10 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         snapshot = deepcopy(self.manager.records)
         clears = len(self.hass.recorder.clears)
         self.manager.store.fail_dirty_save = True
-        with self.assertRaisesRegex(OSError, "Store write failed"):
+        with self.assertRaises(ledger.LedgerWriteUnverified) as raised:
             await self.save("2026-01", 200)
+        self.assertIsInstance(raised.exception.__cause__, OSError)
+        self.assertNotIsInstance(raised.exception, OSError)
         self.assertEqual(self.manager.records, snapshot)
         self.assertEqual(len(self.hass.recorder.clears), clears)
         self.assert_months(100, 100)
@@ -444,7 +483,7 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
                    lambda: self.manager.undo_excel_import(token)):
             with self.subTest(operation=op):
                 self.manager.store.swallow_dirty_save_error = True
-                with self.assertRaisesRegex(OSError, "could not be verified"):
+                with self.assertRaisesRegex(ledger.LedgerWriteUnverified, "could not be verified"):
                     await op()
                 self.assertEqual(self.manager.store.data, original)
                 self.assertEqual(self.manager.records, original["records"])
@@ -455,13 +494,60 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         await self.manager.save_records([self.bill("2026-01", 200)], track_excel=True)
         token = self.manager.preview_excel_undo()["token"]
         self.hass.recorder.fail_clear = True
-        with self.assertRaisesRegex(RuntimeError, "clear failed"):
-            await self.manager.undo_excel_import(token)
+        with self.assertLogs("energy_ledger_test", "ERROR"):
+            self.assertEqual(await self.manager.undo_excel_import(token), 1)
         self.assertEqual(self.manager.store.data, {"records": []})
         self.assertFalse(self.manager.projection_ready)
         await self.manager.refresh(None)
         self.assert_months(0, 0)
         self.assertTrue(self.manager.projection_ready)
+
+    async def raw_manager(self):
+        manager = self.raw_manager_type(self.hass, self.entry)
+        await manager.load()
+        await manager.migrate_projection(self.hass)
+        return manager
+
+    async def test_commit_returns_before_statistics_rebuild_and_notifies_at_once(self):
+        manager = await self.raw_manager()
+        clears = len(self.hass.recorder.clears)
+        await manager.save_record({"kind": "gas", "month": "2026-01", "consumption": "5", "cost": "50"})
+        self.assertEqual(manager.store.data["records"][0]["consumption"], "5")
+        self.assertIn(const.SIGNAL_UPDATED, self.hass.notifications)
+        self.assertFalse(manager.projection_ready)
+        self.assertEqual(len(self.hass.recorder.clears), clears)
+        await self.settle()
+        self.assertTrue(manager.projection_ready)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 5)
+
+    async def test_recorder_timeout_after_save_is_logged_not_reported(self):
+        manager = await self.raw_manager()
+
+        def timeout(_names, on_done):
+            raise TimeoutError("Recorder did not answer")
+
+        self.hass.recorder.async_clear_statistics = timeout
+        self.assertTrue(issubclass(TimeoutError, OSError))  # Why the flow must not catch OSError.
+        with self.assertLogs("energy_ledger_test", "ERROR") as logs:
+            await manager.save_record({"kind": "gas", "month": "2026-01", "consumption": "5", "cost": "50"})
+            await self.settle()
+        self.assertIn("will be retried", logs.output[0])
+        self.assertEqual(manager.records[0]["consumption"], "5")
+        self.assertFalse(manager.projection_ready)
+        del self.hass.recorder.async_clear_statistics
+        await manager.refresh(None)
+        self.assertTrue(manager.projection_ready)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 5)
+
+    async def test_many_commits_share_one_pending_rebuild(self):
+        manager = await self.raw_manager()
+        clears = len(self.hass.recorder.clears)
+        await asyncio.gather(*(manager.save_record(
+            {"kind": "gas", "month": "2026-01", "consumption": str(value), "cost": "1"})
+            for value in range(1, 6)))
+        await self.settle()
+        self.assertEqual(len(self.hass.recorder.clears), clears + 1)
+        self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 5)
 
     async def test_incomplete_month_hour_is_published_on_later_refresh(self):
         self.hass.now = datetime(2026, 2, 1, 0, 30, tzinfo=TZ)
