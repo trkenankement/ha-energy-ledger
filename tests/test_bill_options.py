@@ -161,8 +161,18 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.assertEqual(text["errors"], {"base": "import_row"})
         self.assertEqual(text["description_placeholders"]["row"], "3")
         header = await self.flow.async_step_import({"bills": "wrong;header\n"})
-        self.assertEqual((header["errors"], header["description_placeholders"]), ({"base": "invalid_import"}, {}))
+        self.assertEqual((header["errors"], header["description_placeholders"]), ({"base": "import_header"}, {}))
         self.manager.save_records.assert_not_awaited()
+
+    async def test_preview_warns_when_one_import_mixes_gas_units(self):
+        for lang, word in (("en", "Warning"), ("tr", "Uyarı")):
+            self.flow.hass.config.language = lang
+            with self.subTest(lang=lang):
+                mixed = await self.flow.async_step_import({"bills": "kind;month;unit;consumption;cost\n"
+                                                                    "gas;2026-10;m3;10;200\ngas;2026-11;kWh;105;210"})
+                self.assertTrue(mixed["description_placeholders"]["warning"].startswith(word))
+        single = await self.flow.async_step_import({"bills": DATA})
+        self.assertEqual(single["description_placeholders"]["warning"], "")
 
     async def test_existing_bill_review_and_stale_guard(self):
         self.manager.records = [{"kind": "gas", "month": "2026-11", "unit": "kWh",

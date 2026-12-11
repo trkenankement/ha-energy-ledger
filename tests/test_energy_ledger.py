@@ -123,6 +123,17 @@ class BillingTests(unittest.TestCase):
             err = raised.exception
             self.assertEqual((str(err), err.reason, err.row, err.field), (code, reason, line, field))
 
+    def test_text_import_accepts_excel_names_periods_and_units(self):
+        text = ("Dönem;TÜR;Birim;Tüketim;Tutar (TL)\n"
+                "2026/01;Doğal Gaz;Sm³;12,5;240\n01.2026;ELEKTRİK;KWH;100;300\n2025/12;su;m3;4;80")
+        rows = ledger.parse_import(text, self.now, self.tz)
+        self.assertEqual([(r["kind"], r["month"], r["unit"], r["consumption"]) for r in rows],
+                         [("gas", "2026-01", "m³", "12.5"), ("electricity", "2026-01", "kWh", "100"),
+                          ("water", "2025-12", "m³", "4")])
+        for header in ("kind;month;unit;consumption", "tür;dönem;birim;tüketim;tüketim", "a;b;c;d;e"):
+            with self.subTest(header=header), self.assertRaisesRegex(ValueError, "import_header"):
+                ledger.parse_import(header + "\ngas;2026-01;m3;1;2", self.now, self.tz)
+
     def test_amount_bounds_and_adversarial_text(self):
         self.assertEqual(ledger.amount("1000000000"), ledger.Decimal("1000000000"))
         self.assertEqual(ledger.amount("0.000001"), ledger.Decimal("0.000001"))

@@ -73,7 +73,7 @@
       },
       "import_confirm": {
         "title": "Toplu aktarımı onayla",
-        "description": "{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Değiştirilen satırlar önceki → yeni biçiminde gösterilir. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir.\n\n{summary}"
+        "description": "{warning}{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Değiştirilen satırlar önceki → yeni biçiminde gösterilir. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir. Excel'deki sayılar gösterildiği gibi altı ondalık basamağa yuvarlanır.\n\n{summary}"
       },
       "import_excel": {
         "title": "Excel dosyası yükle",

@@ -1,8 +1,10 @@
 """Exercise offline Excel input with tiny locally generated OOXML fixtures."""
 from datetime import date, datetime, timezone
-import importlib.util
+import importlib
 from pathlib import Path
+import sys
 import tempfile
+from types import ModuleType
 import unittest
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -12,10 +14,13 @@ BASE = Path(__file__).resolve().parents[1] / "custom_components/energy_ledger"
 
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, BASE / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    # A bare package lets the relative ".ledger" import work without running
+    # __init__.py, which needs Home Assistant.
+    if "energy_ledger_offline" not in sys.modules:
+        package = ModuleType("energy_ledger_offline")
+        package.__path__ = [str(BASE)]
+        sys.modules["energy_ledger_offline"] = package
+    return importlib.import_module(f"energy_ledger_offline.{name}")
 
 
 xlsx = load("xlsx_import")
@@ -155,8 +160,14 @@ class XlsxImportTests(unittest.TestCase):
         data = [row(1, HEADER), row(2, ("water", "2026-01", "m3", "1", "2"))]
         for parts in [
             {"xl/worksheets/_rels/sheet1.xml.rels": f'<Relationships xmlns="{REL}">'
-              f'<Relationship Id="rId2" Type="{OFFICE}/hyperlink" Target="https://example.invalid/" TargetMode="External"/>'
-              '</Relationships>'},
+              f'<Relationship Id="rId2" Type="{OFFICE}/externalLink" Target="https://example.invalid/x.xlsx" '
+              'TargetMode="External"/></Relationships>'},
+            {"xl/worksheets/_rels/sheet1.xml.rels": f'<Relationships xmlns="{REL}">'
+              f'<Relationship Id="rId2" Type="{OFFICE}/oleObject" Target="https://example.invalid/" '
+              'TargetMode="External"/></Relationships>'},
+            {"xl/worksheets/_rels/sheet1.xml.rels": f'<Relationships xmlns="{REL}">'
+              f'<Relationship Id="rId2" Type="{OFFICE}/image" Target="https://example.invalid/a.png" '
+              'TargetMode="External"/></Relationships>'},
             {"xl/vbaProject.bin": b""},
             {"xl/embeddings/oleObject1.bin": b"unparsed"},
             {"xl/connections.xml": "<connections/>"},
@@ -164,6 +175,56 @@ class XlsxImportTests(unittest.TestCase):
             self.write(data, parts=parts)
             with self.assertRaises(ValueError):
                 xlsx.parse_xlsx(self.path)
+
+    def test_hyperlinks_are_allowed_but_never_resolved(self):
+        rels = (f'<Relationships xmlns="{REL}"><Relationship Id="rId2" Type="{OFFICE}/hyperlink" '
+                'Target="https://example.invalid/fatura" TargetMode="External"/></Relationships>')
+        self.write([row(1, HEADER), row(2, ("water", "2026-01", "m3", "1", "2"))],
+                   parts={"xl/worksheets/_rels/sheet1.xml.rels": rels})
+        self.assertEqual(xlsx.parse_xlsx(self.path).splitlines()[1:], ["water;2026-01;m³;1;2"])
+
+    def test_cells_beside_the_table_are_ignored(self):
+        long_note = "x" * 500
+        shared = f'<sst xmlns="{MAIN}"><si><t>{long_note}</t></si><si><t>Su</t></si><si><t>a&#9;b</t></si></sst>'
+        extra = ('<c r="F{n}" t="s"><v>0</v></c><c r="G{n}"><f>SUM(D2:D3)</f><v>3</v></c>'
+                 '<c r="H{n}" t="b"><v>1</v></c><c r="I{n}" t="e"><v>#DIV/0!</v></c>')
+        rows = [row(1, HEADER).replace("</row>", extra.format(n=1) + "</row>"),
+                row(2, ((' t="s"', "<v>1</v>"), "2026-01", "m3", "1", "2")).replace(
+                    "</row>", extra.format(n=2) + "</row>")]
+        self.write(rows, parts={"xl/sharedStrings.xml": shared})
+        self.assertEqual(xlsx.parse_xlsx(self.path).splitlines()[1:], ["water;2026-01;m³;1;2"])
+        # Hidden characters inside the table are still rejected, naming the cell.
+        self.write([row(1, HEADER), row(2, ("water", "2026-01", "m3", "1", (' t="s"', "<v>2</v>")))],
+                   parts={"xl/sharedStrings.xml": shared})
+        self.assert_cell("invalid_text", 2, "E", "cost")
+        too_many = f'<sst xmlns="{MAIN}">' + "<si><t>x</t></si>" * 4097 + "</sst>"
+        self.write([row(1, HEADER), row(2, ("water", "2026-01", "m3", "1", "2"))],
+                   parts={"xl/sharedStrings.xml": too_many})
+        with self.assertRaisesRegex(ValueError, "invalid_workbook"):
+            xlsx.parse_xlsx(self.path)
+
+    def test_binary_doubles_are_rounded_text_stays_strict(self):
+        self.write([row(1, HEADER),
+                    row(2, ("gas", "2026-01", "kWh", ("", "<v>224.67000000000002</v>"), ("", "<v>350.99999999999994</v>"))),
+                    row(3, ("gas", "2026-02", "kWh", ("", "<v>0.1234565</v>"), ("", "<v>1E-7</v>"))),
+                    row(4, ("gas", "2026-03", "kWh", ("", "<v>999999999.99999994</v>"), ("", "<v>12</v>")))])
+        self.assertEqual(xlsx.parse_xlsx(self.path).splitlines()[1:],
+                         ["gas;2026-01;kWh;224.67;351", "gas;2026-02;kWh;0.123457;0", "gas;2026-03;kWh;1000000000;12"])
+        self.write([row(1, HEADER), row(2, ("gas", "2026-01", "kWh", "0.1234567", "1"))])
+        with self.assertRaises(ValueError):
+            ledger.parse_import(xlsx.parse_xlsx(self.path), datetime(2026, 3, 1, tzinfo=timezone.utc),
+                                ZoneInfo("Europe/Istanbul"))
+
+    def test_sm3_units_and_other_period_spellings(self):
+        self.write([row(1, HEADER), row(2, ("Doğal Gaz", "2026/01", "Sm3", "1", "2")),
+                    row(3, ("DOĞAL GAZ", "02.2026", "Sm³", "1", "2")),
+                    row(4, ("gas", "2025/3", "sm3", "1", "2"))])
+        self.assertEqual(xlsx.parse_xlsx(self.path).splitlines()[1:],
+                         ["gas;2026-01;m³;1;2", "gas;2026-02;m³;1;2", "gas;2025-03;m³;1;2"])
+        for period in ("13.2026", "2026.01", "2026/13", "01/2026"):
+            with self.subTest(period=period):
+                self.write([row(1, HEADER), row(2, ("gas", period, "m3", "1", "2"))])
+                self.assert_cell("invalid_period", 2, "B", "month")
 
     def test_budgets_and_invalid_archive(self):
         self.path.write_bytes(b"not an Excel file")

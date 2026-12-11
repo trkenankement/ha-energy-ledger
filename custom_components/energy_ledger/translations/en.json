@@ -73,7 +73,7 @@
       },
       "import_confirm": {
         "title": "Confirm bill import",
-        "description": "Import {count} records, replacing {replaced} existing bills. All rows are validated before saving; the same resource/month is not counted twice. Replacements show previous → new values. Missing months are retained. Monthly totals are allocated to the month's first hour, not measured daily usage.\n\n{summary}"
+        "description": "{warning}Import {count} records, replacing {replaced} existing bills. All rows are validated before saving; the same resource/month is not counted twice. Replacements show previous → new values. Missing months are retained. Monthly totals are allocated to the month's first hour, not measured daily usage. Numbers from Excel are rounded to six decimal places as shown.\n\n{summary}"
       },
       "import_excel": {
         "title": "Upload an Excel workbook",

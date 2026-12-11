@@ -23,6 +23,12 @@ RESOURCE_NAMES = {
     "en": {"electricity": "Electricity", "gas": "Natural gas", "water": "Water"},
     "tr": {"electricity": "Elektrik", "gas": "Doğal gaz", "water": "Su"},
 }
+MIXED_GAS_UNITS = {
+    "en": "Warning: this import enters natural gas in both m³ and kWh. The two units are kept "
+          "in separate consumption statistics; use one unit for every month if you can.\n\n",
+    "tr": "Uyarı: Bu aktarımda doğal gaz hem m³ hem kWh ile girilmiş. İki birim ayrı tüketim "
+          "istatistiklerinde tutulur; mümkünse tüm aylarda aynı birimi kullanın.\n\n",
+}
 # Import errors name the column by the header users see in the template.
 FIELD_NAMES = {
     "en": {"kind": "Kind", "month": "Month", "unit": "Unit", "consumption": "Consumption", "cost": "Cost"},
@@ -34,7 +40,6 @@ IMPORT_REASONS = {
         "formula": "it contains a formula; type the calculated value instead",
         "invalid_text": "the text is too long or contains hidden characters",
         "unsupported_cell": "TRUE/FALSE and error values are not supported",
-        "outside_columns": "there is data outside columns A–E",
         "empty": "the cell is empty",
         "invalid_kind": "unknown kind; use Electricity, Natural gas or Water (Elektrik, Doğal Gaz, Su)",
         "invalid_unit": "unknown unit; use kWh for electricity, m³ or kWh for natural gas and m³ for water",
@@ -51,7 +56,6 @@ IMPORT_REASONS = {
         "formula": "formül var; hücreye hesaplanmış değeri yazın",
         "invalid_text": "metin çok uzun veya görünmeyen karakter içeriyor",
         "unsupported_cell": "DOĞRU/YANLIŞ ve hata değerleri desteklenmiyor",
-        "outside_columns": "A–E sütunları dışında veri var",
         "empty": "hücre boş",
         "invalid_kind": "tür tanınmadı; Elektrik, Doğal Gaz veya Su (electricity, gas, water) yazın",
         "invalid_unit": "birim tanınmadı; elektrik için kWh, doğal gaz için m³ veya kWh, su için m³ yazın",
@@ -306,8 +310,10 @@ class BillOptions(config_entries.OptionsFlow):
         previous = [existing.get((r["kind"], r["month"])) for r in self.pending_batch]
         summaries = [f"{self.summary(old)} → {self.summary(new)}" if old else self.summary(new)
                      for old, new in zip(previous, self.pending_batch, strict=True)]
+        gas_units = {row_unit(row) for row in self.pending_batch if row["kind"] == "gas"}
+        warning = MIXED_GAS_UNITS.get(self.language, MIXED_GAS_UNITS["en"]) if len(gas_units) > 1 else ""
         return {"count": str(len(summaries)), "replaced": str(sum(row is not None for row in previous)),
-                "summary": "\n\n".join(summaries)}
+                "summary": "\n\n".join(summaries), "warning": warning}
 
     async def async_step_record(self, user_input=None):
         errors = {}

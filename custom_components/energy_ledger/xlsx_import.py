@@ -4,15 +4,17 @@ from __future__ import annotations
 from collections import namedtuple
 import csv
 from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from io import StringIO
 from pathlib import PurePosixPath
 import os
 import re
-import unicodedata
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 import zlib
+
+from .ledger import (HEADER_ALIASES, IMPORT_FIELDS, KIND_ALIASES, UNIT_ALIASES, normal_period,
+                     normal_text)
 
 _MAX_FILE = 2 * 1024 * 1024
 _MAX_EXPANDED = 8 * 1024 * 1024
@@ -21,26 +23,17 @@ _MAX_PARTS = 128
 _MAX_ROWS = 360
 _MAX_SHARED = 4096
 _MAX_TEXT = 128
-_HEADER = ("kind", "month", "unit", "consumption", "cost")
-_HEADERS = {
-    "kind": "kind", "tür": "kind", "fatura türü": "kind",
-    "month": "month", "dönem": "month", "ay": "month",
-    "unit": "unit", "birim": "unit", "tüketim birimi": "unit",
-    "consumption": "consumption", "tüketim": "consumption",
-    "cost": "cost", "tutar": "cost", "tutar (tl)": "cost", "tutar (₺)": "cost",
-}
-_KINDS = {
-    "electricity": "electricity", "elektrik": "electricity",
-    "gas": "gas", "doğalgaz": "gas", "doğal gaz": "gas",
-    "water": "water", "su": "water",
-}
-_UNITS = {"kwh": "kWh", "m3": "m³", "m³": "m³"}
+_HEADER = IMPORT_FIELDS
+_HEADERS = HEADER_ALIASES
+_KINDS = KIND_ALIASES
+_UNITS = UNIT_ALIASES
+_COLUMNS = frozenset("ABCDE")
+_SIX_PLACES = Decimal("0.000001")
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 # Built-in *date* formats, not bare time or duration formats.
 _DATE_STYLE_IDS = frozenset({14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58})
-_PERIOD = re.compile(r"[0-9]{4}-(0[1-9]|1[0-2])\Z")
 _COORD = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})\Z")
 _XML_DANGEROUS = re.compile(rb"<!\s*(?:doctype|entity)", re.IGNORECASE)
 _EXTERNAL_TARGET = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
@@ -76,8 +69,7 @@ def _reject():
     raise InvalidWorkbook("invalid_workbook")
 
 
-def _normal(text):
-    return unicodedata.normalize("NFC", text).replace("İ", "i").casefold()
+_normal = normal_text
 
 
 def _xml(archive, name):
@@ -120,8 +112,16 @@ def _archive_parts(archive):
     return names
 
 
+_REJECTED_RELATIONSHIPS = frozenset({"oleobject", "externallink", "externallinkpath", "connection", "connections",
+                                     "querytable", "package", "vbaproject", "attachedtemplate", "control"})
+
+
 def _relationships(archive, names):
-    """Reject externally linked workbooks; never resolve relationship URLs."""
+    """Reject externally linked workbooks; never resolve relationship URLs.
+
+    Cell hyperlinks (for example to the utility's web site) are the only
+    external relationship allowed. Their targets are never read or opened.
+    """
     workbook_rel = None
     for name in names:
         if not name.endswith(".rels"):
@@ -134,12 +134,13 @@ def _relationships(archive, names):
             target = entry.get("Target", "")
             ident = entry.get("Id")
             mode = entry.get("TargetMode", "Internal")
-            if (
-                entry.tag != f"{_REL}Relationship" or not ident or ident in relations
-                or mode != "Internal" or not target or _EXTERNAL_TARGET.match(target.strip())
-                or (entry.get("Type") or "").rsplit("/", 1)[-1].casefold()
-                in ("oleobject", "externallink", "connection", "querytable", "package")
-            ):
+            kind = (entry.get("Type") or "").rsplit("/", 1)[-1].casefold()
+            if entry.tag != f"{_REL}Relationship" or not ident or ident in relations or kind in _REJECTED_RELATIONSHIPS:
+                _reject()
+            if mode == "External" and kind == "hyperlink":
+                relations[ident] = (entry.get("Type"), None)
+                continue
+            if mode != "Internal" or not target or _EXTERNAL_TARGET.match(target.strip()):
                 _reject()
             relations[ident] = (entry.get("Type"), target)
         if name == "xl/_rels/workbook.xml.rels":
@@ -194,15 +195,13 @@ def _string(element):
 
 
 def _shared_strings(archive, names):
+    """Return the raw items; only strings used in columns A–E are validated."""
     if "xl/sharedStrings.xml" not in names:
         return []
     root = _xml(archive, "xl/sharedStrings.xml")
     if root.tag != f"{_NS}sst" or len(root) > _MAX_SHARED:
         _reject()
-    try:
-        return [_string(item) for item in root if item.tag == f"{_NS}si"]
-    except _CellProblem:
-        _reject()
+    return [item for item in root if item.tag == f"{_NS}si"]
 
 
 def _date_styles(archive, names):
@@ -239,7 +238,7 @@ def _typed_value(cell, strings):
     if cell_type == "s":
         if not re.fullmatch(r"[0-9]{1,5}", value) or int(value) >= len(strings):
             _reject()
-        return strings[int(value)], "text"
+        return _string(strings[int(value)]), "text"
     if cell_type == "str":
         return value, "text"
     if cell_type not in ("n", "d"):
@@ -248,8 +247,11 @@ def _typed_value(cell, strings):
 
 
 def _period(value, typ, style, date_styles, date1904):
-    if typ == "text" and _PERIOD.fullmatch(value):
-        return value
+    if typ == "text":
+        period = normal_period(value)
+        if re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", period):
+            return period
+        raise _CellProblem("invalid_period")
     if typ == "d":
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T00:00:00(?:\.0+)?)?", value):
             raise _CellProblem("invalid_period")
@@ -274,7 +276,14 @@ def _amount(value, typ):
     if typ == "n" and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]{1,2})?", value):
         number = Decimal(value)
         if number.is_finite() and 0 <= number <= 1_000_000_000:
-            return format(number, "f").rstrip("0").rstrip(".") if number.as_tuple().exponent < 0 else format(number, "f")
+            # Excel stores binary doubles (224.67 may read 224.67000000000002).
+            # Keep the 15 significant digits Excel shows, then the ledger's
+            # six decimals; the review step shows the rounded value.
+            if number:
+                number = number.quantize(Decimal(1).scaleb(number.adjusted() - 14), rounding=ROUND_HALF_UP)
+            number = number.quantize(_SIX_PLACES, rounding=ROUND_HALF_UP)
+            text = format(number, "f")
+            return text.rstrip("0").rstrip(".") if "." in text else text
     raise _CellProblem("invalid_amount")
 
 
@@ -309,16 +318,13 @@ def _export(sheet, strings, date_styles, date1904):
             if cell.tag != f"{_NS}c" or not ref or ref[2] != row_number or ref[1] in seen_cells:
                 _reject()
             seen_cells.add(ref[1])
+            if ref[1] not in _COLUMNS:
+                # Notes, formulas or other values beside the table are never read.
+                continue
             try:
                 value, typ = _typed_value(cell, strings)
             except _CellProblem as err:
                 raise problem(err.reason, ref[1]) from None
-            if ref[1] not in ("A", "B", "C", "D", "E"):
-                if value:
-                    raise problem("outside_columns", ref[1])
-                # Keep extra empty, formatted cells outside the data columns out
-                # of the table; they are common in hand-edited workbooks.
-                continue
             cells[ref[1]] = (value, typ, cell.get("s"))
         values = [cells.get(column, ("", "text", None)) for column in "ABCDE"]
         if not any(value for value, _, _ in values):

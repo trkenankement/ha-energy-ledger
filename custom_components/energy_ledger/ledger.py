@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import csv
 from io import StringIO
 import re
+import unicodedata
 from uuid import uuid4
 
 KINDS = {"electricity": "kWh", "gas": "m³", "water": "m³"}
@@ -12,6 +13,38 @@ GAS_ENERGY_METRIC = "consumption_kwh"
 MAX_MONTHS = 120
 MAX_IMPORT_RECORDS = MAX_MONTHS * len(KINDS)
 MAX_STORED_RECORDS = 10_000
+IMPORT_FIELDS = ("kind", "month", "unit", "consumption", "cost")
+# Case-insensitive names accepted in Excel and pasted text (see normal_text).
+HEADER_ALIASES = {
+    "kind": "kind", "tür": "kind", "fatura türü": "kind",
+    "month": "month", "dönem": "month", "ay": "month",
+    "unit": "unit", "birim": "unit", "tüketim birimi": "unit",
+    "consumption": "consumption", "tüketim": "consumption",
+    "cost": "cost", "tutar": "cost", "tutar (tl)": "cost", "tutar (₺)": "cost",
+}
+KIND_ALIASES = {
+    "electricity": "electricity", "elektrik": "electricity",
+    "gas": "gas", "doğalgaz": "gas", "doğal gaz": "gas",
+    "water": "water", "su": "water",
+}
+# Sm³ (standard cubic metre) is how Turkish gas bills print the volume.
+UNIT_ALIASES = {"kwh": "kWh", "m3": "m³", "m³": "m³", "sm3": "m³", "sm³": "m³"}
+_PERIOD_FORMATS = (re.compile(r"([0-9]{4})-([0-9]{2})"), re.compile(r"([0-9]{4})/([0-9]{1,2})"),
+                   re.compile(r"(?P<m>[0-9]{1,2})\.(?P<y>[0-9]{4})"))
+
+
+def normal_text(text):
+    """Fold case the Turkish way enough for headers, kinds and units."""
+    return unicodedata.normalize("NFC", text).replace("İ", "i").casefold().strip()
+
+
+def normal_period(text):
+    """Return YYYY-MM for 2026-01, 2026/01 or 01.2026; leave anything else alone."""
+    for pattern in _PERIOD_FORMATS:
+        if match := pattern.fullmatch(text):
+            year, month = (match["y"], match["m"]) if "y" in pattern.groupindex else match.groups()
+            return f"{year}-{int(month):02d}" if 1 <= int(month) <= 12 else text
+    return text
 
 
 class ImportRowError(ValueError):
@@ -41,15 +74,17 @@ _ERROR_FIELDS = {"invalid_period": "month", "invalid_unit": "unit"}
 def parse_import(text, now, tz, *, source_rows=None):
     """Parse bounded, explicitly unit-labelled semicolon-separated input.
 
-    Row errors name the line of the pasted text, or ``source_rows[i]`` (the
-    workbook row) for the i-th record when the text came from Excel.
+    The header may use the Turkish or English names in any order. Row errors
+    name the line of the pasted text, or ``source_rows[i]`` (the workbook
+    row) for the i-th record when the text came from Excel.
     """
     if not isinstance(text, str) or not text.strip() or len(text) > 65536:
         raise ValueError("invalid_import")
     try:
         reader = csv.reader(StringIO(text), delimiter=";", strict=True)
-        if next(reader, None) != ["kind", "month", "unit", "consumption", "cost"]:
-            raise ValueError("invalid_import")
+        header = [HEADER_ALIASES.get(normal_text(name)) for name in next(reader, None) or []]
+        if len(header) != len(IMPORT_FIELDS) or set(header) != set(IMPORT_FIELDS):
+            raise ImportRowError("import_header", row=reader.line_num)
         rows = []
         seen = set()
         for fields in reader:
@@ -60,9 +95,13 @@ def parse_import(text, now, tz, *, source_rows=None):
                 raise ImportRowError("import_row", reason="field_count", row=line)
             if len(rows) >= MAX_IMPORT_RECORDS:
                 raise ImportRowError("import_row", reason="too_many_rows", row=line)
-            kind, month, unit, consumption, cost = (f.strip() for f in fields)
-            if kind not in KINDS:
+            named = dict(zip(header, (f.strip() for f in fields), strict=True))
+            kind = KIND_ALIASES.get(normal_text(named["kind"]))
+            if kind is None:
                 raise ImportRowError("import_cell", reason="invalid_kind", row=line, field="kind")
+            month = normal_period(named["month"])
+            unit = UNIT_ALIASES.get(normal_text(named["unit"]), named["unit"])
+            consumption, cost = named["consumption"], named["cost"]
             try:
                 row = validate_record(dict(kind=kind, month=month, unit=unit,
                                            consumption=consumption, cost=cost), now, tz)
