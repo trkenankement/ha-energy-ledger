@@ -1,4 +1,7 @@
 """HA-native forms: configure, enter, correct and delete monthly bills."""
+from datetime import timedelta
+from decimal import Decimal
+
 import probatio as vol
 from homeassistant import config_entries
 from homeassistant.components.file_upload import process_uploaded_file
@@ -23,6 +26,7 @@ RESOURCE_NAMES = {
     "en": {"electricity": "Electricity", "gas": "Natural gas", "water": "Water"},
     "tr": {"electricity": "Elektrik", "gas": "Doğal gaz", "water": "Su"},
 }
+CURRENCY_SYMBOLS = {"TRY": "₺", "EUR": "€", "USD": "$", "GBP": "£"}
 MIXED_GAS_UNITS = {
     "en": "Warning: this import enters natural gas in both m³ and kWh. The two units are kept "
           "in separate consumption statistics; use one unit for every month if you can.\n\n",
@@ -139,16 +143,35 @@ class BillOptions(config_entries.OptionsFlow):
         name = RESOURCE_NAMES.get(self.language, RESOURCE_NAMES["en"])[row["kind"]]
         return f"{row['month']} · {name}"
 
+    def number(self, value, *, places=0):
+        """Show a stored decimal; Turkish uses a decimal comma, never a thousands mark."""
+        number = Decimal(value)
+        if -number.as_tuple().exponent < places:
+            number = number.quantize(Decimal(1).scaleb(-places))
+        text = format(number, "f")
+        return text.replace(".", ",") if self.language == "tr" else text
+
+    def money(self, value):
+        currency = self.manager.currency
+        if self.language == "tr":
+            return f"{self.number(value, places=2)} {CURRENCY_SYMBOLS.get(currency, currency)}"
+        return f"{self.number(value, places=2)} {currency}"
+
     def summary(self, row):
-        unit = row_unit(row)
-        return f"{self.bill_label(row)} · {row['consumption']} {unit} · {row['cost']} {self.manager.currency}"
+        return (f"{self.bill_label(row)} · {self.number(row['consumption'])} {row_unit(row)} · "
+                f"{self.money(row['cost'])}")
+
+    def bill_options(self, label):
+        """Active bills, newest period first, as dropdown options keyed kind:month."""
+        rows = sorted((row for row in self.manager.records if not row["deleted"]),
+                      key=lambda row: (row["month"], row["kind"]), reverse=True)
+        choices = {f"{row['kind']}:{row['month']}": row for row in rows}
+        options = [{"value": key, "label": label(row)} for key, row in choices.items()]
+        return choices, selector.SelectSelector(
+            selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN))
 
     async def async_step_edit(self, user_input=None):
-        choices = {
-            f"{row['kind']}:{row['month']}": row
-            for row in sorted(self.manager.records, key=lambda row: row["month"], reverse=True)
-            if not row["deleted"]
-        }
+        choices, widget = self.bill_options(self.bill_label)
         if not choices:
             return self.async_abort(reason="no_records")
         errors = {}
@@ -160,10 +183,8 @@ class BillOptions(config_entries.OptionsFlow):
                 self.edit_reviewed = record_versions(self.manager.records, [key])
                 return await self.async_step_edit_record()
             errors["base"] = "record_not_found"
-        options = [{"value": key, "label": self.bill_label(row)} for key, row in choices.items()]
         return self.async_show_form(step_id="edit", errors=errors, data_schema=vol.Schema({
-            vol.Required("record"): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=options, mode=selector.SelectSelectorMode.DROPDOWN)),
+            vol.Required("record"): widget,
         }))
 
     async def async_step_edit_record(self, user_input=None):
@@ -242,14 +263,13 @@ class BillOptions(config_entries.OptionsFlow):
         if not changes:
             return self.async_abort(reason="undo_no_applicable", description_placeholders={"skipped": skipped})
         self.undo_token = preview["token"]
-        removed = "Kaldırılacak" if self.language == "tr" else "Will be removed"
-        summaries = [
-            f"{self.summary(row['after'])} → {self.summary(row['before']) if row['before'] else removed}"
-            for row in changes
-        ]
+        restored = [f"{self.summary(row['after'])} → {self.summary(row['before'])}"
+                    for row in changes if row["before"]]
+        removed = [self.summary(row["after"]) for row in changes if not row["before"]]
         return self.async_show_form(step_id="undo_excel", data_schema=vol.Schema({}),
             description_placeholders={"count": str(len(changes)), "skipped": skipped,
-                                      "summary": "\n\n".join(summaries)})
+                                      "summary": "\n\n".join(restored) or "—",
+                                      "removed": "\n\n".join(removed) or "—"})
 
     async def async_step_import_excel(self, user_input=None):
         errors = {}
@@ -332,12 +352,19 @@ class BillOptions(config_entries.OptionsFlow):
                 errors["base"] = str(err)
             else:
                 self.pending = record
+                self.pending_resource = user_input["kind"]
                 return await self.async_step_confirm()
         defaults = user_input or {}
+        # Bills usually arrive the month after consumption: offer the previous
+        # month and the resource entered last in this Home Assistant session.
+        local = dt_util.utcnow().astimezone(self.manager.tz)
+        previous_month = (local.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+        last = getattr(self.manager, "last_resource", None)
         return self.async_show_form(step_id="record", errors=errors, data_schema=vol.Schema({
-            vol.Required("kind", default=defaults.get("kind", "gas")): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=RESOURCE_OPTIONS, translation_key="resource")),
-            vol.Required("month", default=defaults.get("month", "")): str,
+            vol.Required("kind", default=defaults.get("kind", last if last in RESOURCE_OPTIONS else "electricity")):
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=RESOURCE_OPTIONS, translation_key="resource")),
+            vol.Required("month", default=defaults.get("month", previous_month)): str,
             vol.Required("consumption", default=str(defaults.get("consumption", ""))): str,
             vol.Required("cost", default=str(defaults.get("cost", ""))): str,
         }))
@@ -352,6 +379,7 @@ class BillOptions(config_entries.OptionsFlow):
             except LedgerWriteUnverified:
                 return self.async_abort(reason="write_unverified")
             else:
+                self.manager.last_resource = self.pending_resource
                 return self.async_create_entry(title="", data={})
         row = self.pending
         key = (row["kind"], row["month"])
@@ -365,18 +393,17 @@ class BillOptions(config_entries.OptionsFlow):
             })
 
     async def async_step_delete(self, user_input=None):
-        choices = {f"{r['kind']}:{r['month']}": self.summary(r)
-                   for r in self.manager.records if not r["deleted"]}
+        choices, widget = self.bill_options(self.summary)
         if not choices:
             return self.async_abort(reason="no_records")
+        errors = {}
         if user_input is not None:
             self.delete_key = user_input.get("record")
-            if self.delete_key not in choices:
-                return self.async_show_form(step_id="delete", errors={"base": "record_not_found"},
-                    data_schema=vol.Schema({vol.Required("record"): vol.In(choices)}))
-            return await self.async_step_delete_confirm()
-        return self.async_show_form(step_id="delete", data_schema=vol.Schema({
-            vol.Required("record"): vol.In(choices),
+            if self.delete_key in choices:
+                return await self.async_step_delete_confirm()
+            errors["base"] = "record_not_found"
+        return self.async_show_form(step_id="delete", errors=errors, data_schema=vol.Schema({
+            vol.Required("record"): widget,
         }))
 
     async def async_step_delete_confirm(self, user_input=None):

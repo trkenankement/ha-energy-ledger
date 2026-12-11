@@ -12,6 +12,7 @@
 - The Excel template offers drop-down lists for Tür (Elektrik, Doğal Gaz, Su) and Birim (kWh, m³), number formats for Tüketim and Tutar, the header "Tutar (TL)" and a second sheet "Nasıl doldurulur" with rules and examples. Only the first sheet is imported.
 - Clearer wording in Turkish and English: "Fatura dönemi (tüketim ayı)" / "Bill period (consumption month)" with a hint that it is not the due date, "Fatura tutarı (KDV dahil)" / "Bill amount (incl. VAT)", advice to use one natural gas unit for every month, a privacy note on the first screen and the allowed values on the import screens. Excel and pasted text also accept "natural gas", "dogalgaz", "period" and "amount".
 - Summary sensors have translated names (for example "Elektrik tüketimi (tüm kayıtlar)", "Doğal gaz tüketimi (kWh)") and are grouped under one "Fatura Defteri" / "Energy Ledger" service device. Amounts show two decimals. Unique IDs are unchanged, so existing entity IDs and history stay. The manager is kept in the config entry's runtime data; the Configure menu explains when the integration is not loaded.
+- Reviews in Turkish show numbers with a decimal comma and the currency symbol (for example "12,5 m³ · 240,00 ₺"). The undo review lists restored and removed bills under translated headings. The delete list uses the same newest-first drop-down as the edit list. Add bill suggests the previous month and the kind entered last (Electricity at first).
 
 ## 0.6.1
 

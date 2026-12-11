@@ -120,6 +120,48 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.assertIn(("gas", "2026-11"), kwargs["reviewed"])
         self.assertIs(kwargs["track_excel"], True)
 
+    async def test_add_bill_defaults_to_previous_month_and_last_resource(self):
+        form = await self.flow.async_step_record()
+        defaults = {key: key.default for key in form["data_schema"]}
+        self.assertEqual((defaults["kind"], defaults["month"]), ("electricity", "2026-11"))
+        await self.flow.async_step_record({"kind": "gas_kwh", "month": "2026-10",
+                                           "consumption": "100", "cost": "150"})
+        await self.flow.async_step_confirm({})
+        form = await self.flow.async_step_record()
+        self.assertEqual({key: key.default for key in form["data_schema"]}["kind"], "gas_kwh")
+        # A rejected form keeps what the user typed.
+        retry = await self.flow.async_step_record({"kind": "water", "month": "2026-13",
+                                                   "consumption": "1", "cost": "2"})
+        self.assertEqual(retry["errors"], {"base": "invalid_period"})
+        self.assertEqual({key: key.default for key in retry["data_schema"]}["month"], "2026-13")
+
+    async def test_delete_list_matches_edit_list_newest_first(self):
+        self.manager.records = [dict(WATER), dict(GAS), {**GAS, "month": "2026-09"},
+                                {**WATER, "month": "2026-11", "deleted": True}]
+        self.flow.hass.config.language = "tr"
+        widget = (await self.flow.async_step_delete())["data_schema"]["record"][0]
+        self.assertEqual(widget["mode"], "dropdown")
+        self.assertEqual([option["value"] for option in widget["options"]],
+                         ["gas:2026-11", "water:2026-10", "gas:2026-09"])
+        self.assertEqual(widget["options"][1]["label"], "2026-10 · Su · 6 m³ · 396,00 ₺")
+        edit = (await self.flow.async_step_edit())["data_schema"]["record"][0]
+        self.assertEqual([option["value"] for option in edit["options"]],
+                         [option["value"] for option in widget["options"]])
+        missing = await self.flow.async_step_delete({"record": "water:2026-11"})
+        self.assertEqual(missing["errors"], {"base": "record_not_found"})
+        confirm = await self.flow.async_step_delete({"record": "water:2026-10"})
+        self.assertEqual(confirm["step_id"], "delete_confirm")
+
+    async def test_number_format_keeps_entered_precision(self):
+        self.flow.hass.config.language = "tr"
+        row = {**GAS, "consumption": "1234.567", "cost": "1850.4"}
+        self.assertEqual(self.flow.summary(row), "2026-11 · Doğal gaz · 1234,567 kWh · 1850,40 ₺")
+        self.assertEqual(self.flow.money("12.345"), "12,345 ₺")
+        self.manager.currency = "EUR"
+        self.assertEqual(self.flow.money("3"), "3,00 €")
+        self.flow.hass.config.language = "en"
+        self.assertEqual(self.flow.money("3"), "3.00 EUR")
+
     async def test_options_explain_an_entry_that_did_not_load(self):
         self.flow.config_entry = SimpleNamespace(entry_id="fixture")
         self.assertEqual(await self.flow.async_step_init(), {"type": "abort", "reason": "not_loaded"})
@@ -182,7 +224,7 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
                                  "consumption": "100", "cost": "155", "deleted": False}]
         preview = await self.flow.async_step_import_excel({"workbook": "fixture"})
         self.assertEqual(preview["description_placeholders"]["replaced"], "1")
-        self.assertIn("155 TRY →", preview["description_placeholders"]["summary"])
+        self.assertIn("155.00 TRY →", preview["description_placeholders"]["summary"])
         self.manager.save_records.side_effect = ValueError("record_changed")
         review = await self.flow.async_step_import_confirm({})
         self.assertEqual(review["errors"], {"base": "record_changed"})
@@ -218,8 +260,8 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
                                                       "kind": "water", "month": "2026-10"})
         self.assertEqual(review["step_id"], "edit_confirm")
         self.assertEqual(review["description_placeholders"], {
-            "previous": "2026-11 · Doğal gaz · 100 kWh · 155 TRY",
-            "summary": "2026-11 · Doğal gaz · 15.3 m³ · 159 TRY"})
+            "previous": "2026-11 · Doğal gaz · 100 kWh · 155,00 ₺",
+            "summary": "2026-11 · Doğal gaz · 15,3 m³ · 159,00 ₺"})
         self.manager.save_record.assert_not_awaited()
         self.assertEqual((await self.flow.async_step_edit_confirm({}))["type"], "create_entry")
         args, kwargs = self.manager.save_record.await_args
@@ -251,16 +293,18 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
             "token": "review-only", "changes": [{"before": GAS, "after": {**GAS, "cost": "351"}},
                                                 {"before": None, "after": WATER}],
             "skipped": 1}
-        for lang, removed, gas in (("en", "Will be removed", "Natural gas"),
-                                   ("tr", "Kaldırılacak", "Doğal gaz")):
+        for lang, gas, before, after, water in (
+                ("en", "Natural gas", "351.00 TRY", "155.00 TRY", "2026-10 · Water · 6 m³ · 396.00 TRY"),
+                ("tr", "Doğal gaz", "351,00 ₺", "155,00 ₺", "2026-10 · Su · 6 m³ · 396,00 ₺")):
             self.flow.hass.config.language = lang
             with self.subTest(lang=lang):
                 review = await self.flow.async_step_undo_excel()
                 self.assertEqual(review["step_id"], "undo_excel")
                 values = review["description_placeholders"]
                 self.assertEqual((values["count"], values["skipped"]), ("2", "1"))
-                self.assertIn(f"351 TRY → 2026-11 · {gas} · 100 kWh · 155 TRY", values["summary"])
-                self.assertIn(f"396 TRY → {removed}", values["summary"])
+                self.assertEqual(values["summary"],
+                                 f"2026-11 · {gas} · 100 kWh · {before} → 2026-11 · {gas} · 100 kWh · {after}")
+                self.assertEqual(values["removed"], water)
                 self.assertNotIn("review-only", repr(review))
                 self.manager.undo_excel_import.assert_not_awaited()
         self.assertEqual((await self.flow.async_step_undo_excel({}))["type"], "create_entry")

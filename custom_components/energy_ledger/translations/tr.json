@@ -115,7 +115,7 @@
       },
       "undo_excel": {
         "title": "Son Excel aktarımını geri al",
-        "description": "{count} kayıt geri alınacak. Aktarımdan sonra değiştirilen {skipped} kayda dokunulmayacak.\n\n{summary}"
+        "description": "{count} kayıt geri alınacak. Aktarımdan sonra değiştirilen {skipped} kayda dokunulmayacak.\n\n**Önceki değerine dönecek:**\n\n{summary}\n\n**Silinecek (aktarımdan önce yoktu):**\n\n{removed}"
       }
     },
     "error": {

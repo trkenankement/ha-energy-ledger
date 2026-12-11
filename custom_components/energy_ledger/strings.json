@@ -115,7 +115,7 @@
       },
       "undo_excel": {
         "title": "Undo last Excel import",
-        "description": "{count} records will be undone. {skipped} records changed since import will be left alone.\n\n{summary}"
+        "description": "{count} records will be undone. {skipped} records changed since the import will be left alone.\n\n**Back to their previous values:**\n\n{summary}\n\n**Removed (they did not exist before the import):**\n\n{removed}"
       }
     },
     "error": {

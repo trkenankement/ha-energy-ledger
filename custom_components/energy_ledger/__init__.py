@@ -54,6 +54,7 @@ class LedgerManager:
         self.projected = {}
         self.projection_ready = False
         self._rebuild_task = None
+        self.last_resource = None  # Add-bill default; memory only.
 
     async def load(self):
         stored = await self.store.async_load()
