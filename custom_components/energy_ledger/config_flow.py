@@ -83,7 +83,7 @@ class EnergyLedgerFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         errors = {}
         if user_input is not None:
-            timezone = dt_util.get_time_zone(self.hass.config.time_zone)
+            timezone = await dt_util.async_get_time_zone(self.hass.config.time_zone)
             try:
                 if timezone is None:
                     raise ValueError("unsupported_timezone")

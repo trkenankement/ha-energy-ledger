@@ -49,7 +49,9 @@ class LedgerManager:
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}",
             private=True, atomic_writes=True, minor_version=STORAGE_MINOR_VERSION)
         self.lock = asyncio.Lock()
-        self.tz = ZoneInfo(entry.data["timezone"])
+        # Resolved in load(): constructing a ZoneInfo that is not cached yet
+        # reads the tz database from disk, which must not run in the event loop.
+        self.tz = None
         self.currency = entry.data["currency"]
         self.projected = {}
         self.projection_ready = False
@@ -57,6 +59,7 @@ class LedgerManager:
         self.last_resource = None  # Add-bill default; memory only.
 
     async def load(self):
+        self.tz = await self.hass.async_add_executor_job(ZoneInfo, self.entry.data["timezone"])
         stored = await self.store.async_load()
         data = {"records": []} if stored is None else validate_storage_data(stored, require_units=True)
         self.records = data["records"]
