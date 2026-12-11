@@ -15,6 +15,7 @@ from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
 import unittest
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components/energy_ledger"
@@ -129,6 +130,7 @@ def component_namespace(hass, extra=None):
     namespace = {
         "asyncio": asyncio, "deepcopy": deepcopy, "partial": partial, "ZoneInfo": ZoneInfo,
         "callback": lambda function: function,
+        "HomeAssistantError": HomeAssistantErrorDouble,
         "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
         "get_instance": lambda _hass: hass.recorder,
         "async_add_external_statistics": hass.recorder.import_statistics,
@@ -387,6 +389,17 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.hass.is_running = True
         await self.manager.migrate_projection(self.hass)
         self.assertEqual(self.hass.recorder.monthly("consumption", "2026-01"), 100)
+
+    async def test_failed_readback_reports_unverified_save(self):
+        clears = len(self.hass.recorder.clears)
+        for error in (OSError("read failed"), HomeAssistantErrorDouble("load failed")):
+            with self.subTest(error=type(error).__name__):
+                self.manager.store.async_load = AsyncMock(side_effect=error)
+                with self.assertRaises(ledger.LedgerWriteUnverified) as raised:
+                    await self.save("2026-01", 100)
+                self.assertIs(raised.exception.__cause__, error)
+                self.assertEqual(self.manager.records, [])
+                self.assertEqual(len(self.hass.recorder.clears), clears)
 
     async def test_concurrent_corrections_replace_instead_of_accumulating(self):
         await asyncio.gather(*(self.save("2026-01", value) for value in range(10, 20)))

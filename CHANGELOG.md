@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+- Fatura dosyasını yazarken veya doğrulama için geri okurken bir depolama hatası oluşursa form “Kayıt işlemi doğrulanamadı” uyarısını gösterir. Bellekteki faturalar ve Recorder istatistikleri ancak kayıt doğrulandıktan sonra güncellenir.
+- If storage fails while saving a bill or reading it back for verification, the form reports an unverified save. In-memory bills and Recorder statistics update only after verification succeeds.
+
 ## 0.7.0
 
 0.6.1 was not published as a release; its changes ship in 0.7.0.

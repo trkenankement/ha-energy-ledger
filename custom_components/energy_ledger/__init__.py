@@ -213,11 +213,15 @@ class LedgerManager:
         data = self._storage_data(records, journal)
         try:
             await self.store.async_save(data)
-        except OSError as err:
+        except (OSError, HomeAssistantError) as err:
             raise LedgerWriteUnverified("Ledger Store write failed") from err
         # HA's Store may log a write failure rather than raise. Always read the
         # file back before treating the bills (and any undo journal) as saved.
-        if await self.store.async_load() != data:
+        try:
+            verified = await self.store.async_load()
+        except (OSError, HomeAssistantError) as err:
+            raise LedgerWriteUnverified("Ledger Store write could not be verified") from err
+        if verified != data:
             raise LedgerWriteUnverified("Ledger Store write could not be verified")
         self.records = deepcopy(records)
         self.excel_undo = deepcopy(journal)
