@@ -2,6 +2,7 @@
 from datetime import date, datetime, timezone
 import importlib
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import ModuleType
@@ -236,6 +237,68 @@ class XlsxImportTests(unittest.TestCase):
         self.write([row(1, HEADER)], parts={"xl/worksheets/sheet1.xml": " " * (1024 * 1024 + 1)})
         with self.assertRaises(ValueError):
             xlsx.parse_xlsx(self.path)
+
+
+
+class TemplateTests(unittest.TestCase):
+    TEMPLATE = Path(__file__).resolve().parents[1] / "examples/fatura-sablonu.xlsx"
+
+    def setUp(self):
+        with ZipFile(self.TEMPLATE) as book:
+            self.parts = {name: book.read(name) for name in book.namelist()}
+
+    def test_package_is_consistent(self):
+        types = self.parts["[Content_Types].xml"].decode()
+        workbook = self.parts["xl/workbook.xml"].decode()
+        rels = self.parts["xl/_rels/workbook.xml.rels"].decode()
+        for name in ("xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"):
+            self.assertIn(f'PartName="/{name}"', types)
+            self.assertIn(f'Target="/{name}"', rels)
+        for override in re.findall(r'PartName="/([^"]+)"', types):
+            self.assertIn(override, self.parts)
+        self.assertLess(workbook.index('name="Faturalar"'), workbook.index('name="Nasıl doldurulur"'))
+        sheet = self.parts["xl/worksheets/sheet1.xml"].decode()
+        self.assertIn("<is><t>Tutar (TL)</t></is>", sheet)
+        self.assertEqual(xlsx._HEADERS[xlsx._normal("Tutar (TL)")], "cost")
+        self.assertIn('sqref="A2:A361"><formula1>"Elektrik,Doğal Gaz,Su"</formula1>', sheet)
+        self.assertIn('sqref="C2:C361"><formula1>"kWh,m³"</formula1>', sheet)
+        for alias in ("Elektrik", "Doğal Gaz", "Su"):
+            self.assertIn(xlsx._normal(alias), xlsx._KINDS)
+        for alias in ("kWh", "m³"):
+            self.assertIn(xlsx._normal(alias), xlsx._UNITS)
+
+    def test_empty_template_imports_nothing_and_help_sheet_is_never_read(self):
+        with self.assertRaisesRegex(ValueError, "invalid_workbook"):
+            xlsx.parse_xlsx(self.TEMPLATE)
+
+    def test_filled_template_roundtrip(self):
+        sheet = self.parts["xl/worksheets/sheet1.xml"].decode()
+        filled = {
+            2: ("Doğal Gaz", "2026-01", "kWh", "2345.6", "1850.4"),
+            3: ("Elektrik", "2026-01", "kWh", "210", "640.25"),
+            4: ("Su", "2025/12", "m³", "6", "396"),
+        }
+        for number, (kind, month, unit, usage, cost) in filled.items():
+            old = f'<row r="{number}"><c r="B{number}" s="2" t="n"></c><c r="D{number}" s="3"/><c r="E{number}" s="3"/></row>'
+            self.assertIn(old, sheet)
+            sheet = sheet.replace(old, f'<row r="{number}">{inline(f"A{number}", kind)}'
+                                       f'<c r="B{number}" s="2" t="inlineStr"><is><t>{month}</t></is></c>'
+                                       f'{inline(f"C{number}", unit)}<c r="D{number}" s="3"><v>{usage}</v></c>'
+                                       f'<c r="E{number}" s="3"><v>{cost}</v></c></row>')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dolu.xlsx"
+            with ZipFile(path, "w", compression=ZIP_DEFLATED) as book:
+                for name, data in self.parts.items():
+                    book.writestr(name, sheet if name == "xl/worksheets/sheet1.xml" else data)
+            table = xlsx.read_xlsx(path)
+        self.assertEqual(table.text.splitlines(), ["kind;month;unit;consumption;cost",
+                                                   "gas;2026-01;kWh;2345.6;1850.4",
+                                                   "electricity;2026-01;kWh;210;640.25",
+                                                   "water;2025-12;m³;6;396"])
+        self.assertEqual(table.rows, [2, 3, 4])
+        records = ledger.parse_import(table.text, datetime(2026, 3, 1, tzinfo=timezone.utc),
+                                      ZoneInfo("Europe/Istanbul"), source_rows=table.rows)
+        self.assertEqual(len(records), 3)
 
 
 if __name__ == "__main__":

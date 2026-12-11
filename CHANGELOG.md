@@ -9,6 +9,7 @@
 - Real workbooks import more reliably: notes, formulas and other values beside columns A–E are ignored, unused shared strings are not checked, cell hyperlinks are allowed (never opened; external workbook links, OLE objects, connections and macros are still refused), and Excel's binary numbers are rounded to 15 significant digits and six decimals, shown in the review. Text cells stay strict.
 - Accept Sm3/Sm³ as m³ and the periods 2026/01 and 01.2026 in Excel and pasted text. Pasted text accepts the same case-insensitive Turkish and English headers and kinds as Excel, in any column order.
 - The import review warns when one import enters natural gas in both m³ and kWh.
+- The Excel template offers drop-down lists for Tür (Elektrik, Doğal Gaz, Su) and Birim (kWh, m³), number formats for Tüketim and Tutar, the header "Tutar (TL)" and a second sheet "Nasıl doldurulur" with rules and examples. Only the first sheet is imported.
 
 ## 0.6.1
 
