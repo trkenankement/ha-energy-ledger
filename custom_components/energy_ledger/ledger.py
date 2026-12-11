@@ -17,14 +17,15 @@ IMPORT_FIELDS = ("kind", "month", "unit", "consumption", "cost")
 # Case-insensitive names accepted in Excel and pasted text (see normal_text).
 HEADER_ALIASES = {
     "kind": "kind", "tür": "kind", "fatura türü": "kind",
-    "month": "month", "dönem": "month", "ay": "month",
+    "month": "month", "period": "month", "dönem": "month", "ay": "month",
     "unit": "unit", "birim": "unit", "tüketim birimi": "unit",
     "consumption": "consumption", "tüketim": "consumption",
-    "cost": "cost", "tutar": "cost", "tutar (tl)": "cost", "tutar (₺)": "cost",
+    "cost": "cost", "amount": "cost", "tutar": "cost", "tutar (tl)": "cost", "tutar (₺)": "cost",
 }
 KIND_ALIASES = {
     "electricity": "electricity", "elektrik": "electricity",
-    "gas": "gas", "doğalgaz": "gas", "doğal gaz": "gas",
+    "gas": "gas", "natural gas": "gas", "doğalgaz": "gas", "doğal gaz": "gas",
+    "dogalgaz": "gas", "dogal gaz": "gas",
     "water": "water", "su": "water",
 }
 # Sm³ (standard cubic metre) is how Turkish gas bills print the volume.

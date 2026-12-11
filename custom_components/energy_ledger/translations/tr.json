@@ -14,9 +14,12 @@
     "step": {
       "user": {
         "title": "Yerel fatura takibi",
-        "description": "Elektrik, doğalgaz ve su faturalarını aylık takip edin. Faturalarınızdaki para birimini seçin; bu formlardan sonradan değiştirilemez. Kayıtlar HA depolamasında, istatistiklerinde ve yedeklerinde bulunabilir; yerel saklama yalnız yöneticiye özel değildir.",
+        "description": "Elektrik, doğal gaz ve su faturalarınızı aylık olarak kaydedin ve Enerji panosunda görün.\n\nFaturalarınız yalnız bu Home Assistant'ta saklanır, internete gönderilmez. Toplamları HA'daki diğer kullanıcılar da görebilir. Para birimi sonradan değiştirilemez.",
         "data": {
           "currency": "Para birimi"
+        },
+        "data_description": {
+          "currency": "Faturalarınızda yazan para birimi."
         }
       }
     },
@@ -33,57 +36,62 @@
         "title": "Fatura Defteri",
         "menu_options": {
           "record": "Fatura ekle",
+          "edit": "Faturayı düzenle",
           "delete": "Fatura sil",
+          "import_excel": "Excel dosyasından aktar",
           "import": "Metinden toplu aktar",
-          "import_excel": "Excel dosyası yükle",
-          "edit": "Mevcut faturayı düzenle",
           "undo_excel": "Son Excel aktarımını geri al"
         }
       },
       "record": {
         "title": "Fatura ekle",
-        "description": "Fatura ayını YYYY-MM biçiminde girin. Aynı ay ve tür için eski kayıt önizlemede gösterilir.",
+        "description": "Aynı tür ve dönem için kayıtlı bir fatura varsa kaydetmeden önce gösterilir ve yenisiyle değiştirilir.\n\nDoğal gaz faturanızda hem Sm³ hem kWh yazar; tutar kWh üzerinden hesaplanır. Bir birim seçin ve tüm aylarda aynısını kullanın (öneri: kWh).",
         "data": {
-          "kind": "Kaynak",
-          "month": "Muhasebe ayı (YYYY-MM)",
-          "consumption": "Aylık tüketim",
-          "cost": "Toplam fatura tutarı"
+          "kind": "Tür",
+          "month": "Fatura dönemi (tüketim ayı)",
+          "consumption": "Tüketim",
+          "cost": "Fatura tutarı (KDV dahil)"
+        },
+        "data_description": {
+          "month": "Faturadaki dönem/son okuma ayı; son ödeme tarihi değil. Örn. 2026-01",
+          "consumption": "Faturadaki tüketim miktarı, seçtiğiniz birimde. Örn. 224,67",
+          "cost": "Bu döneme ait KDV dahil fatura tutarı; önceki dönem borcu ve gecikme zammını eklemeyin."
         }
       },
       "confirm": {
-        "title": "Kaydı onayla",
-        "description": "Yeni fatura: {summary}\n\nÖnceki fatura: {previous}\n\nKaydetmek için onaylayın. Aynı kaynak ve aydaki eski fatura değiştirilir; çift sayılmaz. Tüketim ve tutarın tamamı ayın ilk saatine yazılır; Enerji ekranında aylık/yıllık görünümü kullanın."
+        "title": "Faturayı onaylayın",
+        "description": "Yeni fatura: {summary}\n\nÖnceki fatura: {previous}\n\nKaydetmek için onaylayın. Aynı tür ve dönemdeki önceki fatura değiştirilir; çift sayılmaz. Tüketim ve tutarın tamamı ayın ilk saatine yazılır; Enerji panosunda görünümü Ay veya Yıl yapın."
       },
       "delete": {
-        "title": "Silinecek faturayı seç",
+        "title": "Silinecek faturayı seçin",
         "data": {
           "record": "Fatura"
         }
       },
       "delete_confirm": {
-        "title": "Silme işlemini onayla",
-        "description": "{summary}\n\nOnayladığınızda fatura toplamdan çıkarılır ve yalnız Energy Ledger istatistikleri yeniden hesaplanır. Diğer entegrasyonlar değiştirilmez. Yerelde sıfır değerli silme işareti kalır; eski durum kayıtları ve yedek kopyaları silinmez."
+        "title": "Silmeyi onaylayın",
+        "description": "{summary}\n\nOnayladığınızda fatura toplamlardan çıkarılır ve yalnız Fatura Defteri istatistikleri yeniden hesaplanır. Diğer entegrasyonlar değiştirilmez. Yerelde sıfır değerli bir silme işareti kalır; eski durum kayıtları ve yedekler silinmez."
       },
       "import": {
-        "title": "Toplu fatura aktarımı",
-        "description": "Noktalı virgülle ayrılmış kayıtları yapıştırın. İlk satır: kind;month;unit;consumption;cost\nKaynak: electricity, gas veya water. Ay: YYYY-MM. Birim: elektrik kWh, gaz m3 veya kWh, su m3. Tutar seçili para birimindedir. Örnek:\n\nkind;month;unit;consumption;cost\ngas;2026-01;m3;12,5;240\n\nSonraki adımda tüm kayıtları inceleyip onaylayacaksınız. Aynı kaynak/ay iki kez bulunamaz.",
+        "title": "Metinden toplu aktar",
+        "description": "Her satıra bir fatura yazın, alanları noktalı virgülle ayırın. İlk satır başlıktır: Tür;Dönem;Birim;Tüketim;Tutar (İngilizce kind;month;unit;consumption;cost da olur).\nTür: Elektrik, Doğal Gaz, Su · Birim: kWh, m³ · Dönem: 2026-01. Tutar seçili para birimindedir. Örnek:\n\nTür;Dönem;Birim;Tüketim;Tutar\nDoğal Gaz;2026-01;kWh;2345,6;1850,40\n\nSonraki adımda tüm kayıtları inceleyip onaylayacaksınız. Aynı tür ve dönem iki kez yazılamaz.",
         "data": {
-          "bills": "Fatura kayıtları"
+          "bills": "Fatura satırları"
         }
       },
       "import_confirm": {
-        "title": "Toplu aktarımı onayla",
-        "description": "{warning}{count} kayıt aktarılacak; {replaced} mevcut kayıt değiştirilecek. Onaydan önce tüm satırlar doğrulanır; aynı kaynak/ay çift sayılmaz. Değiştirilen satırlar önceki → yeni biçiminde gösterilir. Eksik aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir. Excel'deki sayılar gösterildiği gibi altı ondalık basamağa yuvarlanır.\n\n{summary}"
+        "title": "Toplu aktarımı onaylayın",
+        "description": "{warning}{count} kayıt aktarılacak; {replaced} mevcut fatura değiştirilecek. Kaydetmeden önce tüm satırlar doğrulanır; aynı tür ve dönem çift sayılmaz. Değiştirilen faturalar önceki → yeni biçiminde gösterilir. Listede olmayan aylar silinmez. Aylık toplamlar ayın ilk saatine yazılır; günlük ölçüm değildir. Excel'deki sayılar gösterildiği gibi altı ondalık basamağa yuvarlanır.\n\n{summary}"
       },
       "import_excel": {
-        "title": "Excel dosyası yükle",
-        "description": "İlk görünür sayfada başlıklar: Tür, Dönem, Birim, Tüketim, Tutar. Dönem: YYYY-MM. Dosya HA içinde işlenir; kayıtlar onaydan önce yazılmaz.",
+        "title": "Excel dosyasından aktar",
+        "description": "İlk görünür sayfa okunur. Başlıklar: Tür, Dönem, Birim, Tüketim, Tutar.\nTür: Elektrik, Doğal Gaz, Su · Birim: kWh, m³ · Dönem: 2026-01\nDönem tüketim ayıdır, son ödeme tarihi değil. Tutar, bu döneme ait KDV dahil fatura tutarıdır. Hazır şablon GitHub deposunda examples/fatura-sablonu.xlsx dosyasındadır. Dosya Home Assistant içinde işlenir; onaylamadan hiçbir kayıt yazılmaz.",
         "data": {
           "workbook": "Excel dosyası (.xlsx)"
         }
       },
       "edit": {
-        "title": "Düzenlenecek faturayı seç",
+        "title": "Düzenlenecek faturayı seçin",
         "data": {
           "record": "Fatura"
         }
@@ -93,12 +101,16 @@
         "description": "{bill} · Mevcut birim: {unit}",
         "data": {
           "unit": "Tüketim birimi",
-          "consumption": "Aylık tüketim",
-          "cost": "Toplam fatura tutarı"
+          "consumption": "Tüketim",
+          "cost": "Fatura tutarı (KDV dahil)"
+        },
+        "data_description": {
+          "unit": "Doğal gaz faturanızda hem Sm³ hem kWh yazar; tutar kWh üzerinden hesaplanır. Tüm aylarda aynı birimi kullanın (öneri: kWh).",
+          "cost": "Bu döneme ait KDV dahil fatura tutarı; önceki dönem borcu ve gecikme zammını eklemeyin."
         }
       },
       "edit_confirm": {
-        "title": "Değişikliği onayla",
+        "title": "Değişikliği onaylayın",
         "description": "Önceki → Yeni:\n\n{previous} → {summary}"
       },
       "undo_excel": {
@@ -108,14 +120,14 @@
     },
     "error": {
       "invalid_amount": "Geçerli bir sayı girin, örn. 1234,56. Binlik ayırıcı (1.234,56) ve para birimi (TL) yazmayın.",
-      "invalid_period": "YYYY-MM biçiminde, gelecekte olmayan ve son 120 ay içindeki bir ay girin.",
+      "invalid_period": "Fatura dönemini 2026-01 biçiminde girin: gelecekte olmayan, son 120 ay içindeki bir ay.",
       "unsupported_timezone": "Saat diliminin tam saat UTC ofseti kullanması gerekir.",
       "invalid_import": "Başlığı ve beş sütunu kontrol edin. En fazla 360 kayıt ve 65.536 karakter kabul edilir; hiçbir satır kaydedilmedi.",
-      "invalid_unit": "Birim eşleşmiyor: elektrik kWh; doğal gaz m3/m³ veya kWh; su m3/m³ olmalıdır.",
-      "duplicate_record": "Aynı kaynak ve ay birden fazla satırda bulunuyor; tek bir satır bırakın.",
+      "invalid_unit": "Birim türle eşleşmiyor: elektrik kWh; doğal gaz m³ veya kWh; su m³ olmalı.",
+      "duplicate_record": "Aynı tür ve dönem birden fazla satırda var; tek satır bırakın.",
       "ledger_full": "Yerel kayıt defterinin güvenlik sınırına ulaşıldı; hiçbir kayıt kaydedilmedi.",
       "record_not_found": "Bu fatura artık yok. Formu yeniden açıp güncel bir kayıt seçin.",
-      "record_changed": "Bu kayıtlar inceleme sırasında değişti. Güncel değerleri tekrar inceleyip onaylayın.",
+      "record_changed": "Bu faturalar siz incelerken değişti. Güncel değerleri yeniden inceleyip onaylayın.",
       "invalid_workbook": "Geçerli bir .xlsx dosyası seçin. Sütunları, dosya boyutunu ve formül/dış bağlantı olmadığını kontrol edin. Hiçbir satır kaydedilmedi.",
       "invalid_kind": "Tür tanınmadı: Elektrik, Doğal Gaz veya Su (electricity, gas, water) yazın.",
       "import_header": "Başlık satırı tanınmadı (beklenen: Tür, Dönem, Birim, Tüketim, Tutar). Hiçbir kayıt kaydedilmedi.",

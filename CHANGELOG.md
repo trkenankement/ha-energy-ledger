@@ -10,6 +10,7 @@
 - Accept Sm3/Sm³ as m³ and the periods 2026/01 and 01.2026 in Excel and pasted text. Pasted text accepts the same case-insensitive Turkish and English headers and kinds as Excel, in any column order.
 - The import review warns when one import enters natural gas in both m³ and kWh.
 - The Excel template offers drop-down lists for Tür (Elektrik, Doğal Gaz, Su) and Birim (kWh, m³), number formats for Tüketim and Tutar, the header "Tutar (TL)" and a second sheet "Nasıl doldurulur" with rules and examples. Only the first sheet is imported.
+- Clearer wording in Turkish and English: "Fatura dönemi (tüketim ayı)" / "Bill period (consumption month)" with a hint that it is not the due date, "Fatura tutarı (KDV dahil)" / "Bill amount (incl. VAT)", advice to use one natural gas unit for every month, a privacy note on the first screen and the allowed values on the import screens. Excel and pasted text also accept "natural gas", "dogalgaz", "period" and "amount".
 
 ## 0.6.1
 
