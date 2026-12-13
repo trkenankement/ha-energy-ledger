@@ -107,7 +107,10 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
 
     async def test_excel_is_native_and_explicitly_confirmed(self):
         self.assertIn("import_excel", (await self.flow.async_step_init())["menu_options"])
-        self.assertIn("workbook", (await self.flow.async_step_import_excel())["data_schema"])
+        form = await self.flow.async_step_import_excel()
+        self.assertIn("workbook", form["data_schema"])
+        self.assertTrue(form["description_placeholders"]["template_url"].endswith(
+            "/examples/fatura-sablonu.xlsx"))
         preview = await self.flow.async_step_import_excel({"workbook": "fixture"})
         self.assertEqual(preview["step_id"], "import_confirm")
         self.assertEqual(preview["description_placeholders"]["count"], "1")

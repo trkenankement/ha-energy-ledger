@@ -86,7 +86,7 @@
       },
       "import_excel": {
         "title": "Excel dosyasından aktar",
-        "description": "İlk görünür sayfa okunur. Başlıklar: Tür, Dönem, Birim, Tüketim, Tutar.\nTür: Elektrik, Doğal Gaz, Su · Birim: kWh, m³ · Dönem: 2026-01\nDönem tüketim ayıdır, son ödeme tarihi değil. Tutar, bu döneme ait KDV dahil fatura tutarıdır. Hazır şablon GitHub deposunda examples/fatura-sablonu.xlsx dosyasındadır. Dosya Home Assistant içinde işlenir; onaylamadan hiçbir kayıt yazılmaz.",
+        "description": "İlk görünür sayfa okunur. Başlıklar: Tür, Dönem, Birim, Tüketim, Tutar.\nTür: Elektrik, Doğal Gaz, Su · Birim: kWh, m³ · Dönem: 2026-01\nDönem tüketim ayıdır, son ödeme tarihi değil. Tutar, bu döneme ait KDV dahil fatura tutarıdır. Hazır şablonu indirin: [fatura-sablonu.xlsx]({template_url}). Dosya Home Assistant içinde işlenir; onaylamadan hiçbir kayıt yazılmaz.",
         "data": {
           "workbook": "Excel dosyası (.xlsx)"
         }

@@ -86,7 +86,7 @@
       },
       "import_excel": {
         "title": "Import from an Excel file",
-        "description": "The first visible sheet is read. Headers: Kind, Month, Unit, Consumption, Cost (or the Turkish Tür, Dönem, Birim, Tüketim, Tutar).\nKind: Electricity, Natural gas, Water · Unit: kWh, m³ · Period: 2026-01\nThe period is the consumption month, not the due date. The amount is this period's bill including VAT. A ready template is in the GitHub repository at examples/fatura-sablonu.xlsx. The file is processed inside Home Assistant; nothing is saved before you confirm.",
+        "description": "The first visible sheet is read. Headers: Kind, Month, Unit, Consumption, Cost (or the Turkish Tür, Dönem, Birim, Tüketim, Tutar).\nKind: Electricity, Natural gas, Water · Unit: kWh, m³ · Period: 2026-01\nThe period is the consumption month, not the due date. The amount is this period's bill including VAT. Download the ready template: [fatura-sablonu.xlsx]({template_url}). The file is processed inside Home Assistant; nothing is saved before you confirm.",
         "data": {
           "workbook": "Excel workbook (.xlsx)"
         }

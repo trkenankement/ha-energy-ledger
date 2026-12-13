@@ -27,6 +27,9 @@ RESOURCE_NAMES = {
     "tr": {"electricity": "Elektrik", "gas": "Doğal gaz", "water": "Su"},
 }
 CURRENCY_SYMBOLS = {"TRY": "₺", "EUR": "€", "USD": "$", "GBP": "£"}
+# Links in translations must be placeholders (hassfest). HEAD follows the default branch.
+TEMPLATE_URL = ("https://raw.githubusercontent.com/trkenankement/ha-energy-ledger/HEAD/"
+                "examples/fatura-sablonu.xlsx")
 MIXED_GAS_UNITS = {
     "en": "Warning: this import enters natural gas in both m³ and kWh. The two units are kept "
           "in separate consumption statistics; use one unit for every month if you can.\n\n",
@@ -291,7 +294,7 @@ class BillOptions(config_entries.OptionsFlow):
                     return await self.async_step_import_confirm()
         return self.async_show_form(step_id="import_excel", errors=errors, data_schema=vol.Schema({
             vol.Required("workbook"): selector.FileSelector(selector.FileSelectorConfig(accept=".xlsx")),
-        }), description_placeholders=placeholders)
+        }), description_placeholders={"template_url": TEMPLATE_URL, **placeholders})
 
     async def async_step_import(self, user_input=None):
         errors = {}
