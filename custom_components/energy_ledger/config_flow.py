@@ -9,8 +9,8 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 from .const import DOMAIN
-from .ledger import (GAS_ENERGY_UNIT, LedgerWriteUnverified, parse_import, record_versions,
-                     row_unit, validate_record, validate_timezone)
+from .ledger import (GAS_ENERGY_UNIT, LedgerWriteUnverified, normal_period, parse_import,
+                     record_versions, row_unit, validate_record, validate_timezone)
 
 from .xlsx_import import read_xlsx
 
@@ -343,6 +343,8 @@ class BillOptions(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 bill = dict(user_input)
+                # Same period spellings as Excel and pasted text: 2026/01, 01.2026.
+                bill["month"] = normal_period(str(bill.get("month", "")).strip())
                 if bill["kind"] == "gas_kwh":
                     bill.update(kind="gas", unit=GAS_ENERGY_UNIT)
                 else:

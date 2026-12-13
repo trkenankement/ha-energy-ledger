@@ -135,6 +135,17 @@ class BillOptionsTests(IsolatedAsyncioTestCase):
         self.assertEqual(retry["errors"], {"base": "invalid_period"})
         self.assertEqual({key: key.default for key in retry["data_schema"]}["month"], "2026-13")
 
+    async def test_add_bill_accepts_the_same_period_spellings_as_imports(self):
+        for typed in ("2026/10", "10.2026", " 2026-10 "):
+            with self.subTest(typed=typed):
+                form = await self.flow.async_step_record({"kind": "water", "month": typed,
+                                                          "consumption": "1", "cost": "2"})
+                self.assertEqual(form["step_id"], "confirm")
+                self.assertEqual(self.flow.pending["month"], "2026-10")
+        retry = await self.flow.async_step_record({"kind": "water", "month": "10/2026",
+                                                   "consumption": "1", "cost": "2"})
+        self.assertEqual(retry["errors"], {"base": "invalid_period"})
+
     async def test_delete_list_matches_edit_list_newest_first(self):
         self.manager.records = [dict(WATER), dict(GAS), {**GAS, "month": "2026-09"},
                                 {**WATER, "month": "2026-11", "deleted": True}]
