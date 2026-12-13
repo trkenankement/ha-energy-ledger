@@ -4,7 +4,7 @@
 
 Elektrik, doğal gaz ve su faturalarınızı Home Assistant içinde aylık olarak kaydedin; tüketimi ve tutarı Enerji panosunda görün. Banka veya bulut hesabı ya da akıllı sayaç gerekmez.
 
-0.6.1 sürümüyle faturaları Home Assistant'ın kendi formlarında ekleyebilir, düzenleyebilir ve silebilir; çok sayıda faturayı Excel'den veya metinden aktarabilir ve son Excel aktarımını geri alabilirsiniz. Grafikler HA'nın yerleşik **Enerji** panosundadır; ayrı bir yan menü paneli yoktur. Bu bir **özel entegrasyondur**, resmi Home Assistant uygulaması değildir.
+0.7.0 sürümünden bu yana faturaları Home Assistant'ın kendi formlarında ekleyebilir, düzenleyebilir ve silebilir; çok sayıda faturayı Excel'den veya metinden aktarabilir ve son Excel aktarımını geri alabilirsiniz. Grafikler HA'nın yerleşik **Enerji** panosundadır; ayrı bir yan menü paneli yoktur. Bu bir **özel entegrasyondur**, resmi Home Assistant uygulaması değildir.
 
 ## Hızlı başlangıç
 
@@ -178,7 +178,7 @@ HACS ile veya bileşen dosyalarını değiştirerek güncelleyin, ardından HA'y
 - 0.4.2, Store `1.1` ve `1.2` verisini `1.3` biçimine taşıdı.
 - 0.4.1, istatistik projeksiyonunu sürüm 3'e yükseltti; HA açıldıktan sonra 0.3.x/0.4.0 geçmişi dahil yalnız Fatura Defteri istatistiklerini yeniden kurar. Fatura kayıtları ve diğer istatistikler korunur.
 - 0.6.0, ayrı yan menü panelini faturaları ve Enerji kaynaklarını değiştirmeden kaldırdı.
-- Yayımlanmamış: özet sensörler tek cihaz altında çevrilmiş adlar alır. Benzersiz kimlikleri değişmediği için mevcut varlık kimlikleri ve geçmiş korunur.
+- 0.7.0: özet sensörler tek cihaz altında çevrilmiş adlar aldı. Benzersiz kimlikleri değişmediği için mevcut varlık kimlikleri ve geçmiş korunur.
 
 ## 8. Test ve geliştirme
 

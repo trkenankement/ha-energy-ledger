@@ -4,7 +4,7 @@
 
 Record monthly electricity, natural gas and water bills inside Home Assistant, then see their consumption and amounts in the Energy dashboard. No bank account, cloud account or meter hardware is required. In Turkish the integration is called **Fatura Defteri**.
 
-Version 0.6.1 lets you add, edit and delete bills in native Home Assistant forms, import many bills from Excel or pasted text, and undo the last Excel import. Charts live in the built-in **Energy** dashboard; there is no separate sidebar panel. This is a **custom integration**, not an official Home Assistant or Supervisor app.
+Since 0.7.0 you can add, edit and delete bills in native Home Assistant forms, import many bills from Excel or pasted text, and undo the last Excel import. Charts live in the built-in **Energy** dashboard; there is no separate sidebar panel. This is a **custom integration**, not an official Home Assistant or Supervisor app.
 
 ## Quick start
 
@@ -178,7 +178,7 @@ Update through HACS or by replacing the component files, then restart Home Assis
 - 0.4.2 migrated Store `1.1` and `1.2` to `1.3`.
 - 0.4.1 upgraded the statistics projection to version 3; it rebuilds only the Energy Ledger statistics after Home Assistant starts, including history created by 0.3.x/0.4.0. Bill records and unrelated statistics are kept.
 - 0.6.0 removed the separate sidebar panel without changing bills or Energy sources.
-- Unreleased: summary sensors get translated names under one device. Their unique IDs are unchanged, so existing entity IDs and history stay.
+- 0.7.0: summary sensors got translated names under one device. Their unique IDs are unchanged, so existing entity IDs and history stayed.
 
 ## 8. Verification and development
 
