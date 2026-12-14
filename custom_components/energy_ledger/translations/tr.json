@@ -155,6 +155,23 @@
     "corrupt_storage": {
       "title": "Fatura Defteri fatura dosyasını okuyamıyor",
       "description": "`{path}` fatura dosyası okunamadı ya da bu sürümün tanımadığı veriler içeriyor. Fatura Defteri dosyayı değiştirmedi, üzerine yazmadı; Enerji istatistikleriniz de silinmedi.\n\nDosyayı sorundan önce alınmış bir yedekten geri yükleyin ya da dosyayı en son yazan sürümü yeniden kurun, ardından Home Assistant'ı yeniden başlatın."
+    },
+    "orphaned_ledger": {
+      "title": "Fatura Defteri'nin önceki bir kurulumundan faturalar bulundu",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Önceki kurulumun faturalarını al",
+            "description": "`{path}` fatura dosyasında Fatura Defteri'nin önceki bir kurulumundan, örneğin entegrasyon kaldırılıp yeniden eklenmeden önceki döneme ait {count} fatura var. Şu anki defterde henüz fatura yok.\n\nBu faturaları şu anki deftere kopyalamak için Gönder'e basın. Enerji istatistikleri ardından bu faturalardan yeniden oluşturulur. Eski dosya yalnızca okunur; değiştirilmez ve silinmez.\n\nFaturaları almadan önce yeni bir fatura eklerseniz önceki faturalar artık alınamaz ve Enerji geçmişi yalnızca yeni defterden yeniden oluşturulur."
+          }
+        },
+        "abort": {
+          "not_loaded": "Fatura Defteri yüklü olmadığı için faturalar değiştirilemiyor. Ayarlar > Onarımlar bölümünü ve günlüğü kontrol edin.",
+          "ledger_not_empty": "Şu anki defterde zaten fatura olduğu için önceki faturalar kopyalanmadı. Eski dosya değiştirilmedi.",
+          "orphan_unavailable": "Önceki fatura dosyası artık okunamıyor veya fatura içermiyor. Hiçbir şey kopyalanmadı.",
+          "write_unverified": "Kopyalama doğrulanamadı. Tekrar denemeden önce güncel faturaları kontrol edin."
+        }
+      }
     }
   },
   "device": {

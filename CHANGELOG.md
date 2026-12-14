@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Entegrasyon kaldırılıp yeniden eklendiğinde yeni ve boş defter ilk kurulumda Enerji istatistiklerini artık silmez. Önceki bir kurulumdan kalan ve fatura içeren bir dosya bulunursa Onarımlar'da bunu alma önerisi çıkar: faturalar şu anki deftere kopyalanır, geri okunarak doğrulanır ve istatistikler bu faturalardan yeniden oluşturulur. Eski dosya yalnızca okunur; değiştirilmez ve silinmez.
+- Removing and re-adding the integration no longer wipes the Energy statistics: a new, empty ledger does not clear them on first setup. If a bill file from an earlier installation that holds bills is found, Repairs offers to adopt it: the bills are copied into the current ledger, verified by reading them back, and the statistics are rebuilt from them. The old file is only read; it is never changed or deleted.
+
 ## 0.7.1
 
 - Fatura dosyasını yazarken veya doğrulama için geri okurken bir depolama hatası oluşursa form “Kayıt işlemi doğrulanamadı” uyarısını gösterir. Bellekteki faturalar ve Recorder istatistikleri ancak kayıt doğrulandıktan sonra güncellenir.

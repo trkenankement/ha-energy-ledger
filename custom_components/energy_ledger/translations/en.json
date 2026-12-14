@@ -155,6 +155,23 @@
     "corrupt_storage": {
       "title": "Energy Ledger cannot read its bill file",
       "description": "The bill file `{path}` could not be read, or it holds data this version does not recognise. Energy Ledger did not change or overwrite it, and your Energy statistics were not removed.\n\nRestore the file from a backup made before the problem, or reinstall the release that last wrote it, then restart Home Assistant."
+    },
+    "orphaned_ledger": {
+      "title": "Bills from an earlier Energy Ledger installation were found",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Adopt the bills of an earlier installation",
+            "description": "The bill file `{path}` holds {count} bills from an earlier installation of Energy Ledger, for example from before the integration was removed and added again. The current ledger has no bills yet.\n\nSubmit to copy these bills into the current ledger. The Energy statistics are then rebuilt from them. The old file is only read; it is not changed or deleted.\n\nIf you add a bill before adopting, the earlier bills can no longer be adopted and the Energy history is rebuilt from the new ledger alone."
+          }
+        },
+        "abort": {
+          "not_loaded": "Energy Ledger is not loaded, so bills cannot be changed. Check Settings > Repairs and the log.",
+          "ledger_not_empty": "The current ledger already has bills, so the earlier bills were not copied. The old file was not changed.",
+          "orphan_unavailable": "The earlier bill file can no longer be read or holds no bills. Nothing was copied.",
+          "write_unverified": "The copy could not be verified. Check the current records before trying again."
+        }
+      }
     }
   },
   "device": {

@@ -77,12 +77,24 @@ class ContractTests(unittest.TestCase):
 
     def test_setup_errors_and_repairs_are_translated(self):
         source = (COMPONENT / "__init__.py").read_text(encoding="utf-8")
+        errors = set(re.findall(r'ConfigEntryError\(translation_domain=DOMAIN, translation_key="([a-z_]+)"',
+                                source))
+        self.assertEqual(errors, {"corrupt_storage"})
+        repairs = (COMPONENT / "repairs.py").read_text(encoding="utf-8")
+        aborts = set(re.findall(r'"(ledger_not_empty|orphan_unavailable|not_loaded|write_unverified)"', repairs))
         for path in (COMPONENT / "strings.json", *(COMPONENT / "translations").glob("*.json")):
             strings = json.loads(path.read_text(encoding="utf-8"))
             for key in set(re.findall(r'translation_key="([a-z_]+)"', source)):
                 with self.subTest(path=path.name, key=key):
-                    self.assertIn("{path}", strings["exceptions"][key]["message"])
-                    self.assertIn("{path}", strings["issues"][key]["description"])
+                    issue = strings["issues"][key]
+                    if key in errors:
+                        self.assertIn("{path}", strings["exceptions"][key]["message"])
+                        self.assertIn("{path}", issue["description"])
+                    else:
+                        # hassfest: a fixable issue has a fix flow instead of a description.
+                        self.assertNotIn("description", issue)
+                        self.assertIn("{path}", issue["fix_flow"]["step"]["confirm"]["description"])
+                        self.assertEqual(set(issue["fix_flow"]["abort"]), aborts)
 
     def test_english_source_and_translation_are_identical(self):
         read = lambda p: json.loads(p.read_text(encoding="utf-8"))

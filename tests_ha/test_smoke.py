@@ -1,4 +1,4 @@
-"""Smoke tests against a real Home Assistant: setup, one bill, restart, repair, unload."""
+"""Smoke tests against a real Home Assistant: setup, one bill, restart, repairs, unload."""
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState
@@ -14,6 +15,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.translation import async_get_translations
+from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -209,3 +211,60 @@ async def test_translations_load_for_every_category(hass, language):
     assert all(loaded[key].strip() for key in expected)
     if language == "tr":
         assert loaded[f"component.{DOMAIN}.device.ledger.name"] == "Fatura Defteri"
+
+
+def ledger_keys(hass_storage):
+    """Stand-in for listing .storage: the mock Store keeps files in hass_storage."""
+    return lambda _directory: sorted(key for key in hass_storage if key.startswith(f"{DOMAIN}."))
+
+
+async def test_readded_integration_keeps_history_and_adopts_earlier_bills(hass, hass_storage):
+    """Removing and re-adding the integration must not wipe Energy history or bills."""
+    month = previous_month()
+    bill = {"kind": "electricity", "month": month, "unit": "kWh",
+            "consumption": "30", "cost": "450", "deleted": False}
+    old_entry = add_entry(hass)
+    old_key = store_ledger(hass_storage, old_entry, {"records": [bill]})
+    with patch(f"custom_components.{DOMAIN}._ledger_store_keys", ledger_keys(hass_storage)):
+        assert await hass.config_entries.async_setup(old_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        _, sums = await electricity_statistics(hass)
+        assert sums == {f"{DOMAIN}:electricity_consumption": 30, f"{DOMAIN}:electricity_cost": 450}
+        assert await hass.config_entries.async_remove(old_entry.entry_id)
+        await hass.async_block_till_done()
+        old_file = json.loads(json.dumps(hass_storage[old_key]))
+
+        entry = add_entry(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert entry.state is ConfigEntryState.LOADED
+        # The new, empty ledger neither clears the old statistics nor writes a file.
+        _, sums = await electricity_statistics(hass)
+        assert sums == {f"{DOMAIN}:electricity_consumption": 30, f"{DOMAIN}:electricity_cost": 450}
+        assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+
+        issue_id = f"orphaned_ledger_{old_entry.entry_id}"
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        assert (issue.translation_key, issue.is_fixable, issue.severity) == (
+            "orphaned_ledger", True, ir.IssueSeverity.WARNING)
+        assert issue.translation_placeholders == {"path": f".storage/{old_key}", "count": "1"}
+
+        assert await async_setup_component(hass, "repairs", {})
+        flows = repairs_flow_manager(hass)
+        result = await flows.async_init(DOMAIN, context={"issue_id": issue_id})
+        assert result["type"] is FlowResultType.FORM
+        assert result["step_id"] == "confirm"
+        assert result["description_placeholders"] == issue.translation_placeholders
+        result = await flows.async_configure(result["flow_id"], {})
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    new_file = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]
+    assert new_file["records"] == [bill]
+    assert new_file["projection_version"] == PROJECTION_VERSION
+    assert float(entity_state(hass, f"{DOMAIN}_electricity_cost").state) == 450
+    _, sums = await electricity_statistics(hass)
+    assert sums == {f"{DOMAIN}:electricity_consumption": 30, f"{DOMAIN}:electricity_cost": 450}
+    # The earlier file is only read: never changed or deleted.
+    assert hass_storage[old_key] == old_file

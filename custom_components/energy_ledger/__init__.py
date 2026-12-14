@@ -3,6 +3,8 @@ import asyncio
 from copy import deepcopy
 from functools import partial
 import logging
+import os
+import re
 from zoneinfo import ZoneInfo
 
 from homeassistant.components.recorder.statistics import async_add_external_statistics
@@ -17,7 +19,7 @@ from homeassistant.helpers.event import async_track_time_change
 from homeassistant.helpers.start import async_at_started
 from homeassistant.util import dt as dt_util
 
-from .const import (DOMAIN, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
+from .const import (DOMAIN, ORPHAN_ISSUE_PREFIX, PLATFORMS, PROJECTION_VERSION, SIGNAL_UPDATED,
                     STORAGE_MINOR_VERSION, STORAGE_VERSION)
 from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, LedgerWriteUnverified,
                      invalidate_excel_undo, merge_records, migrate_storage_data, new_excel_undo,
@@ -34,6 +36,17 @@ class LedgerStore(Store):
                                   old_data):
         return migrate_storage_data(old_major_version, old_minor_version,
                                     old_data)
+
+
+class OrphanLedgerStore(LedgerStore):
+    """Read another installation's bill file without ever writing to it.
+
+    HA's Store saves a migrated payload right after loading it; that must not
+    happen to a file this config entry does not own.
+    """
+
+    async def async_save(self, data):
+        return
 
 
 class LedgerManager:
@@ -65,7 +78,10 @@ class LedgerManager:
         data = {"records": []} if stored is None else validate_storage_data(stored, require_units=True)
         self.records = data["records"]
         self.excel_undo = data.get("excel_undo")
-        self.projection_ready = data.get("projection_version") == PROJECTION_VERSION
+        # A config entry without a bill file has nothing to project. Its first
+        # setup must not clear statistics that an earlier installation of the
+        # integration left in Recorder (they can still be adopted in Repairs).
+        self.projection_ready = stored is None or data.get("projection_version") == PROJECTION_VERSION
         if self.projection_ready:
             await self.publish()
         return not self.projection_ready
@@ -180,6 +196,34 @@ class LedgerManager:
                 await self.hass.async_add_executor_job(statistics, records, kind, self.tz, now)
             await self._commit(records, track_excel=track_excel)
 
+    def has_bills(self):
+        return any(not row["deleted"] for row in self.records)
+
+    async def adopt_orphan(self, key):
+        """Copy the bills of an earlier installation into this empty ledger.
+
+        The other file is only read. The copy is verified by read-back like any
+        save, and the statistics are then rebuilt from the adopted bills.
+        """
+        async with self.lock:
+            if self.has_bills():
+                raise ValueError("ledger_not_empty")
+            if key not in await _async_orphan_keys(self.hass):
+                raise ValueError("orphan_unavailable")
+            try:
+                data = await _async_load_orphan(self.hass, key)
+            except _ORPHAN_ERRORS as err:
+                raise ValueError("orphan_unavailable") from err
+            records = data["records"]
+            if not any(not row["deleted"] for row in records):
+                raise ValueError("orphan_unavailable")
+            now = dt_util.utcnow()
+            for kind in KINDS:
+                await self.hass.async_add_executor_job(statistics, records, kind, self.tz, now)
+            # The other file's Excel undo journal describes another ledger: drop it.
+            await self._commit(records, consume_excel_undo=True)
+            return sum(not row["deleted"] for row in records)
+
     def preview_excel_undo(self):
         """Return a snapshot suitable for a subsequent confirmation."""
         if self.excel_undo is None:
@@ -261,6 +305,69 @@ def _storage_issue_id(entry):
     return f"corrupt_storage_{entry.entry_id}"
 
 
+_ORPHAN_ERRORS = (ValueError, HomeAssistantError, NotImplementedError, OSError)
+
+
+def _ledger_store_keys(storage_dir):
+    """Names of every Energy Ledger bill file in .storage (runs in the executor)."""
+    try:
+        names = os.listdir(storage_dir)
+    except OSError:
+        return []
+    pattern = re.compile(re.escape(DOMAIN) + r"\.[0-9A-Za-z]+")
+    return sorted(name for name in names if pattern.fullmatch(name))
+
+
+async def _async_orphan_keys(hass):
+    """Bill files that belong to no current config entry of this integration."""
+    keys = await hass.async_add_executor_job(_ledger_store_keys, hass.config.path(".storage"))
+    owned = {f"{DOMAIN}.{entry.entry_id}" for entry in hass.config_entries.async_entries(DOMAIN)}
+    return [key for key in keys if key not in owned]
+
+
+async def _async_load_orphan(hass, key):
+    store = OrphanLedgerStore(hass, STORAGE_VERSION, key, private=True, atomic_writes=True,
+                              minor_version=STORAGE_MINOR_VERSION)
+    stored = await store.async_load()
+    if stored is None:
+        raise ValueError("orphan_unavailable")
+    return validate_storage_data(stored, require_units=True)
+
+
+async def _async_find_orphans(hass):
+    """Return {key: number of bills} for orphaned bill files that hold bills."""
+    found = {}
+    for key in await _async_orphan_keys(hass):
+        try:
+            data = await _async_load_orphan(hass, key)
+        except _ORPHAN_ERRORS:
+            _LOGGER.debug("Ignoring unreadable Energy Ledger file %s", key, exc_info=True)
+            continue
+        if count := sum(not row["deleted"] for row in data["records"]):
+            found[key] = count
+    return found
+
+
+def _orphan_issue_id(key):
+    return ORPHAN_ISSUE_PREFIX + key.removeprefix(f"{DOMAIN}.")
+
+
+@callback
+def async_sync_orphan_issues(hass, entry, orphans):
+    """Offer each orphaned bill file in Repairs; drop offers that no longer apply."""
+    registry = ir.async_get(hass)
+    wanted = {_orphan_issue_id(key): (key, count) for key, count in orphans.items()}
+    for domain, issue_id in list(registry.issues):
+        if domain == DOMAIN and issue_id.startswith(ORPHAN_ISSUE_PREFIX) and issue_id not in wanted:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
+    for issue_id, (key, count) in wanted.items():
+        ir.async_create_issue(
+            hass, DOMAIN, issue_id, is_fixable=True, severity=ir.IssueSeverity.WARNING,
+            translation_key="orphaned_ledger",
+            translation_placeholders={"path": f".storage/{key}", "count": str(count)},
+            data={"entry_id": entry.entry_id, "key": key})
+
+
 async def async_setup_entry(hass, entry):
     manager = LedgerManager(hass, entry)
     placeholders = {"path": f".storage/{DOMAIN}.{entry.entry_id}"}
@@ -278,6 +385,9 @@ async def async_setup_entry(hass, entry):
     ir.async_delete_issue(hass, DOMAIN, _storage_issue_id(entry))
     entry.runtime_data = manager
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Removing and re-adding the integration leaves the old bill file behind
+    # under the old entry id. Offer to adopt it while this ledger is empty.
+    async_sync_orphan_issues(hass, entry, {} if manager.has_bills() else await _async_find_orphans(hass))
     if migration_needed:
         @callback
         def start_migration(_hass):

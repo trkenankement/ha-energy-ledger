@@ -11,8 +11,11 @@ from functools import partial
 from datetime import datetime, timedelta
 import importlib.util
 import logging
+import os
 from pathlib import Path
+import re
 import sqlite3
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock
@@ -126,9 +129,11 @@ def component_namespace(hass, extra=None):
     # Compile the actual classes and functions rather than copying behavior into tests.
     source = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
     classes = ast.Module(body=[node for node in source.body if isinstance(
-        node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))], type_ignores=[])
+        node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) or (
+        isinstance(node, ast.Assign) and node.targets[0].id != "_LOGGER")], type_ignores=[])
     namespace = {
         "asyncio": asyncio, "deepcopy": deepcopy, "partial": partial, "ZoneInfo": ZoneInfo,
+        "os": os, "re": re,
         "callback": lambda function: function,
         "HomeAssistantError": HomeAssistantErrorDouble,
         "Store": StoreDouble, "dt_util": SimpleNamespace(utcnow=lambda: hass.now),
@@ -596,6 +601,19 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.hass.recorder.flush()
         self.assertEqual(self.hass.recorder.monthly("consumption", "2026-02"), 100)
 
+    async def test_new_entry_without_bill_file_keeps_earlier_statistics(self):
+        """Re-adding the integration must not wipe the Energy history of the old ledger."""
+        self.hass.recorder.db.execute("INSERT INTO stats VALUES ('energy_ledger:gas_consumption', 1, 50)")
+        manager = self.manager_type(self.hass, EntryDouble(
+            entry_id="fresh", data={"timezone": "Europe/Istanbul", "currency": "TRY"}))
+        self.assertFalse(await manager.load())
+        await manager.migrate_projection(self.hass)
+        await manager.refresh(None)
+        self.hass.recorder.flush()
+        self.assertEqual(self.hass.recorder.clears, [])
+        self.assertIsNone(manager.store.data)
+        self.assertEqual(self.hass.recorder.total_before("energy_ledger:gas_consumption", self.hass.now), 50)
+
 
 class HomeAssistantErrorDouble(Exception):
     pass
@@ -610,10 +628,13 @@ class ConfigEntryErrorDouble(HomeAssistantErrorDouble):
 
 
 class IssueRegistryDouble:
-    IssueSeverity = SimpleNamespace(ERROR="error")
+    IssueSeverity = SimpleNamespace(ERROR="error", WARNING="warning")
 
     def __init__(self):
         self.issues = {}
+
+    def async_get(self, _hass):
+        return self
 
     def async_create_issue(self, _hass, domain, issue_id, **kwargs):
         self.issues[(domain, issue_id)] = kwargs
@@ -622,7 +643,7 @@ class IssueRegistryDouble:
         self.issues.pop((domain, issue_id), None)
 
 
-class SetupTests(unittest.IsolatedAsyncioTestCase):
+class SetupHarness(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.hass = HassDouble()
         self.hass.data = {}
@@ -631,10 +652,19 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.ir = IssueRegistryDouble()
         self.saves = []
         stores = []
+        # Bill files of other (removed) config entries: key -> stored payload.
+        self.files = files = {}
+        self.storage_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.storage_dir.cleanup)
+        self.hass.config = SimpleNamespace(
+            path=lambda *parts: os.path.join(self.storage_dir.name, *parts[1:]))
+        self.hass.config_entries.async_entries = lambda domain: [self.entry]
 
         class RecordingStore(StoreDouble):
             def __init__(store, *args, **kwargs):
                 super().__init__(*args, **kwargs)
+                store.key = args[2]
+                store.data = deepcopy(files.get(store.key))
                 stores.append(store)
 
             async def async_save(store, data):
@@ -667,6 +697,8 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.namespace["LedgerManager"].load = original
 
+
+class SetupTests(SetupHarness):
     async def test_corrupt_storage_fails_setup_with_repair_and_is_never_overwritten(self):
         corrupt = {"records": [{"kind": "gas", "month": "2026-13", "unit": "m³",
                                 "consumption": "1", "cost": "2"}]}
@@ -706,6 +738,98 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ir.issues, {})
         self.assertEqual(self.forwarded, [const.PLATFORMS])
         self.assertIsInstance(self.entry.runtime_data, self.namespace["LedgerManager"])
+
+
+BILL = {"kind": "electricity", "month": "2025-12", "unit": "kWh",
+        "consumption": "30", "cost": "450", "deleted": False}
+WATER = {"kind": "water", "month": "2025-11", "unit": "m³",
+         "consumption": "4", "cost": "80", "deleted": False}
+
+
+class OrphanTests(SetupHarness):
+    """A removed config entry leaves its bill file; a new, empty entry may adopt it."""
+
+    def orphan(self, name, records):
+        key = f"energy_ledger.{name}"
+        self.files[key] = {"records": records, "projection_version": const.PROJECTION_VERSION}
+        Path(self.storage_dir.name, key).write_text("{}")  # Only the name is listed.
+        return key
+
+    def offers(self):
+        return {issue_id: issue for (domain, issue_id), issue in self.ir.issues.items()
+                if domain == "energy_ledger" and issue_id.startswith("orphaned_ledger_")}
+
+    async def settle(self):
+        while pending := [task for task in self.entry.tasks if not task.done()]:
+            await asyncio.gather(*pending)
+
+    async def test_empty_ledger_offers_orphaned_bills_in_repairs(self):
+        self.orphan("01OLDENTRY", [BILL, {**WATER, "deleted": True}])
+        self.orphan("01TOMBSTONES", [{**BILL, "consumption": "0", "cost": "0", "deleted": True}])
+        self.orphan("01BROKEN", "not a list")
+        for name in ("energy_ledger.synthetic", "energy_ledger.01OLD.corrupt.2026", "core.config_entries"):
+            Path(self.storage_dir.name, name).write_text("{}")
+        self.files["energy_ledger.synthetic"] = {"records": [BILL]}  # Owned: never an orphan.
+        before = deepcopy(self.files)
+
+        self.assertTrue(await self.setup(None))
+        self.assertEqual(self.offers(), {"orphaned_ledger_01OLDENTRY": {
+            "is_fixable": True, "severity": "warning", "translation_key": "orphaned_ledger",
+            "translation_placeholders": {"path": ".storage/energy_ledger.01OLDENTRY", "count": "1"},
+            "data": {"entry_id": "synthetic", "key": "energy_ledger.01OLDENTRY"},
+        }})
+        # Nothing was written and Recorder was not cleared.
+        self.assertEqual(self.saves, [])
+        self.assertEqual(self.files, before)
+        self.assertEqual(self.hass.recorder.clears, [])
+        self.assertTrue(self.entry.runtime_data.projection_ready)
+
+    async def test_ledger_with_bills_drops_stale_offers(self):
+        self.orphan("01OLDENTRY", [BILL])
+        self.ir.issues[("energy_ledger", "orphaned_ledger_01OLDENTRY")] = {}
+        self.ir.issues[("other", "orphaned_ledger_01OLDENTRY")] = {}
+        self.assertTrue(await self.setup({"records": [WATER], "projection_version": const.PROJECTION_VERSION}))
+        self.assertEqual(self.offers(), {})
+        self.assertIn(("other", "orphaned_ledger_01OLDENTRY"), self.ir.issues)
+
+    async def test_adoption_copies_bills_verifies_and_rebuilds_without_touching_the_old_file(self):
+        key = self.orphan("01OLDENTRY", [WATER, BILL])
+        original = deepcopy(self.files[key])
+        self.assertTrue(await self.setup(None))
+        manager = self.entry.runtime_data
+        manager.excel_undo = None
+
+        self.assertEqual(await manager.adopt_orphan(key), 2)
+        await self.settle()
+        current = next(store for store in self.stores if store.key == "energy_ledger.synthetic")
+        # Stored bills are kept sorted by kind and month.
+        self.assertEqual(current.data["records"], [BILL, WATER])
+        self.assertEqual(current.data["projection_version"], const.PROJECTION_VERSION)
+        self.assertEqual(manager.records, [BILL, WATER])
+        self.assertEqual(self.hass.notifications, [const.SIGNAL_UPDATED])
+        self.assertEqual(len(self.hass.recorder.clears), 1)
+        self.assertEqual(self.hass.recorder.total_before("energy_ledger:electricity_cost", self.hass.now), 450)
+        # The old file is only read, never written, even when HA would migrate it.
+        self.assertEqual(self.files[key], original)
+        for store in self.stores:
+            if store.key == key:
+                await store.async_save({"records": []})
+                self.assertEqual(store.data, original)
+
+        with self.assertRaisesRegex(ValueError, "ledger_not_empty"):
+            await manager.adopt_orphan(key)
+
+    async def test_adoption_refuses_unknown_owned_and_billless_files(self):
+        empty = self.orphan("01TOMBSTONES", [{**BILL, "consumption": "0", "cost": "0", "deleted": True}])
+        self.files["energy_ledger.synthetic"] = None
+        Path(self.storage_dir.name, "energy_ledger.synthetic").write_text("{}")
+        self.assertTrue(await self.setup(None))
+        manager = self.entry.runtime_data
+        for key in (empty, "energy_ledger.synthetic", "energy_ledger.01MISSING", "../core.config_entries"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "orphan_unavailable"):
+                await manager.adopt_orphan(key)
+        self.assertEqual(self.saves, [])
+        self.assertEqual(manager.records, [])
 
 
 if __name__ == "__main__":
