@@ -10,6 +10,8 @@
 - CI also runs the smoke tests against the newest pytest-homeassistant-custom-component and the Home Assistant it pins. That job is informational: a failure there does not fail the workflow.
 - Duman testleri Excel aktarımını uçtan uca dener: doldurulmuş şablon Home Assistant'ın dosya yükleme uç noktasına gönderilir, inceleme ekranından geçirilir ve kaydedilen faturalar, geri alma kaydı, sensörler ve istatistikler kontrol edilir.
 - The smoke tests cover the Excel import end to end: a filled-in template is posted to Home Assistant's file upload endpoint, taken through the review step and saved, then the bills, the undo journal, the sensors and the statistics are checked.
+- Dependabot, GitHub Actions sürümlerini haftada bir, tek bir toplu güncelleme olarak ve yalnızca en az beş günlük sürümler için önerir.
+- Dependabot proposes GitHub Actions updates weekly, as one grouped pull request and only for releases at least five days old.
 
 ## 0.7.1
 

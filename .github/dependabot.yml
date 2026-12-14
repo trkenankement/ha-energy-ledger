@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned actions in .github/workflows current: one grouped
+# weekly pull request, offered only for releases at least five days old.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 5
+    groups:
+      github-actions:
+        patterns:
+          - "*"

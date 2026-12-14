@@ -185,6 +185,13 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("pytest-homeassistant-custom-component==", latest)
         self.assertIn("working-directory: tests_ha", latest)
 
+    def test_dependabot_updates_pinned_actions_weekly_in_one_group(self):
+        config = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+        self.assertIn("package-ecosystem: github-actions", config)
+        self.assertIn("interval: weekly", config)
+        self.assertIn("default-days: 5", config)
+        self.assertRegex(config, r"groups:\n\s+github-actions:\n\s+patterns:\n\s+- \"\*\"")
+
 
 if __name__ == "__main__":
     unittest.main()
