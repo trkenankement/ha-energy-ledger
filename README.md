@@ -30,7 +30,7 @@ Natural gas bills often show both m³ (Sm³) and kWh; the amount is calculated f
 
 ## 2. Install
 
-Supported currencies: TRY, EUR, USD and GBP. The currency and time zone are fixed at setup. The integration installs no extra Python packages; it uses libraries Home Assistant already provides.
+Supported currencies: TRY, EUR, USD and GBP. The currency is fixed at setup; the time zone follows Home Assistant's setting. The integration installs no extra Python packages; it uses libraries Home Assistant already provides.
 
 ### HACS custom repository
 
@@ -162,7 +162,7 @@ Removing the integration does not automatically purge its stored bills or Record
 ## 6. Limits and troubleshooting
 
 - One household and one monthly record per kind; multiple meters, tariff calculations, currency conversion and PDF parsing are not supported.
-- Currency or time zone changes do not revalue historical entries. Non-whole-hour time zones are rejected.
+- Currency changes do not revalue historical entries. When Home Assistant's time zone changes, bills keep their months and the statistics are rebuilt at the new zone's month starts. Non-whole-hour time zones are rejected; the ledger then keeps its previous zone.
 - Statistics use sparse cumulative points at the baseline, each bill month and the latest completed hour.
 - A single import is limited to 360 rows. The ledger has a separate 10,000-record safety limit so the rolling 120-month entry window does not expire older valid records.
 - Empty summary totals describe an empty ledger, not proof of zero household usage.

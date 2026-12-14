@@ -30,7 +30,7 @@ Doğal gaz faturanızda hem Sm³ hem kWh yazar; tutar kWh üzerinden hesaplanır
 
 ## 2. Kurulum
 
-TRY, EUR, USD ve GBP desteklenir. Para birimi ve saat dilimi kurulumda sabitlenir. Entegrasyon ek Python paketi kurmaz; Home Assistant'ın sağladığı kütüphaneleri kullanır.
+TRY, EUR, USD ve GBP desteklenir. Para birimi kurulumda sabitlenir; saat dilimi Home Assistant ayarını izler. Entegrasyon ek Python paketi kurmaz; Home Assistant'ın sağladığı kütüphaneleri kullanır.
 
 ### HACS özel deposu
 
@@ -162,7 +162,7 @@ Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini kendiliğinden silme
 ## 6. Sınırlar ve sorun giderme
 
 - Tek hane ve tür başına tek aylık kayıt desteklenir. Çoklu sayaç, tarife hesabı, döviz dönüşümü ve PDF okuma yoktur.
-- Para birimi veya saat dilimi değişikliği geçmiş kayıtları yeniden değerlemez. Tam saatlik olmayan saat dilimleri reddedilir.
+- Para birimi değişikliği geçmiş kayıtları yeniden değerlemez. Home Assistant'ın saat dilimi değişirse faturalar aylarını korur ve istatistikler yeni saat diliminin ay başlarına göre yeniden oluşturulur. Tam saatlik olmayan saat dilimleri reddedilir; defter o zaman önceki saat dilimini kullanmaya devam eder.
 - İstatistikler başlangıç, her fatura ayı ve son tamamlanan saat için seyrek kümülatif noktalar kullanır.
 - Tek aktarım en fazla 360 satırdır. Kayan 120 aylık giriş penceresinin eski geçerli kayıtları düşürmemesi için defterin ayrıca 10.000 kayıtlık bir güvenlik sınırı vardır.
 - Boş defterdeki sıfır toplam evin hiç tüketmediğini göstermez.

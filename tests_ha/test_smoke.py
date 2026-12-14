@@ -268,3 +268,51 @@ async def test_readded_integration_keeps_history_and_adopts_earlier_bills(hass, 
     assert sums == {f"{DOMAIN}:electricity_consumption": 30, f"{DOMAIN}:electricity_cost": 450}
     # The earlier file is only read: never changed or deleted.
     assert hass_storage[old_key] == old_file
+
+
+async def electricity_starts(hass):
+    """Start times of the hourly electricity consumption statistics."""
+    await async_wait_recording_done(hass)
+    statistic_id = f"{DOMAIN}:electricity_consumption"
+    rows = await get_instance(hass).async_add_executor_job(
+        statistics_during_period, hass, dt_util.utcnow() - timedelta(days=400), None,
+        {statistic_id}, "hour", None, {"sum"})
+    return {dt_util.utc_from_timestamp(row["start"]): row["sum"] for row in rows[statistic_id]}
+
+
+def month_start(month, zone):
+    return dt_util.parse_datetime(f"{month}-01T00:00:00").replace(
+        tzinfo=dt_util.get_default_time_zone() if zone is None else zone)
+
+
+async def test_ledger_follows_home_assistant_time_zone(hass, hass_storage):
+    """Bills are placed at month starts of HA's current zone, also after a change."""
+    month = previous_month()
+    entry = MockConfigEntry(domain=DOMAIN, title="Energy Ledger", unique_id=DOMAIN,
+                            data={"currency": "TRY", "timezone": "Europe/Istanbul"})
+    entry.add_to_hass(hass)
+    key = store_ledger(hass_storage, entry, {
+        "records": [{"kind": "electricity", "month": month, "unit": "kWh",
+                     "consumption": "30", "cost": "450", "deleted": False}],
+        "projection_version": PROJECTION_VERSION,
+    })
+    assert hass.config.time_zone != "Europe/Istanbul"
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.data == {"currency": "TRY", "timezone": hass.config.time_zone}
+    assert hass_storage[key]["data"]["projection_version"] == PROJECTION_VERSION
+    starts = await electricity_starts(hass)
+    local_start = month_start(month, None)
+    assert starts[dt_util.as_utc(local_start)] == 30
+    assert min(starts) == dt_util.as_utc(local_start) - timedelta(hours=1)
+
+    # A zone changed in the UI applies at once: the entry reloads and rebuilds.
+    await hass.config.async_update(time_zone="Europe/Istanbul")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data["timezone"] == "Europe/Istanbul"
+    starts = await electricity_starts(hass)
+    istanbul_start = dt_util.as_utc(month_start(month, dt_util.get_time_zone("Europe/Istanbul")))
+    assert starts[istanbul_start] == 30
+    assert min(starts) == istanbul_start - timedelta(hours=1)
+    assert float(entity_state(hass, f"{DOMAIN}_electricity_consumption").state) == 30

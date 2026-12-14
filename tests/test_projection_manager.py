@@ -8,7 +8,7 @@ import ast
 import asyncio
 from copy import deepcopy
 from functools import partial
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import logging
 import os
@@ -116,6 +116,15 @@ class HassDouble:
         self.is_running = True
         self.notifications = []
         self.now = datetime(2026, 1, 31, 23, 30, tzinfo=TZ)
+        self.config = SimpleNamespace(time_zone="Europe/Istanbul")
+        self.config_entries = SimpleNamespace(async_update_entry=self.update_entry)
+        self.listeners = []
+        self.bus = SimpleNamespace(async_listen=lambda event, listener: (
+            self.listeners.append((event, listener)) or (lambda: None)))
+
+    @staticmethod
+    def update_entry(entry, *, data):
+        entry.data = data
 
     async def async_add_executor_job(self, function, *args):
         return function(*args)
@@ -142,6 +151,7 @@ def component_namespace(hass, extra=None):
         "StatisticMeanType": SimpleNamespace(NONE=0),
         "async_dispatcher_send": lambda _hass, signal: hass.notifications.append(signal),
         "_LOGGER": logging.getLogger("energy_ledger_test"),
+        "EVENT_CORE_CONFIG_UPDATE": "core_config_updated",
     }
     namespace.update({name: value for name, value in vars(ledger).items() if not name.startswith("_")})
     namespace.update({name: value for name, value in vars(const).items() if name.isupper()})
@@ -615,6 +625,73 @@ class ProjectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.recorder.total_before("energy_ledger:gas_consumption", self.hass.now), 50)
 
 
+    async def restarted(self):
+        """A manager for the same entry after a restart, reading the same Store."""
+        manager = self.manager_type(self.hass, self.entry)
+        manager.store.data = deepcopy(self.manager.store.data)
+        self.manager = manager
+        return await manager.load()
+
+    def gas_total_before(self, moment):
+        return self.hass.recorder.total_before("energy_ledger:gas_consumption", moment)
+
+    async def test_new_home_assistant_time_zone_rebuilds_bills_at_its_month_starts(self):
+        await self.save("2026-01", 100)
+        utc_midnight = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        # Istanbul (UTC+3) starts January at 21:00 UTC on 31 December.
+        self.assertEqual(self.gas_total_before(utc_midnight), 100)
+        clears = len(self.hass.recorder.clears)
+
+        self.hass.config.time_zone = "Europe/London"
+        self.assertTrue(await self.restarted())
+        self.assertEqual(self.entry.data, {"timezone": "Europe/London", "currency": "TRY"})
+        self.assertEqual(self.manager.tz, ZoneInfo("Europe/London"))
+        # The marker is gone before the entry changed: a restart now still rebuilds.
+        self.assertNotIn("projection_version", self.manager.store.data)
+        self.assertEqual(self.manager.store.data["records"][0]["month"], "2026-01")
+        self.assertTrue(await self.restarted())
+        self.assertEqual(len(self.hass.recorder.clears), clears)
+
+        await self.manager.migrate_projection(self.hass)
+        self.hass.recorder.flush()
+        self.assertEqual(len(self.hass.recorder.clears), clears + 1)
+        self.assertEqual(self.gas_total_before(utc_midnight), 0)
+        self.assertEqual(self.gas_total_before(utc_midnight + timedelta(hours=1)), 100)
+        self.assertEqual(self.manager.store.data["projection_version"], const.PROJECTION_VERSION)
+        self.assertFalse(await self.restarted())
+
+    async def test_unusable_home_assistant_time_zone_keeps_the_saved_zone(self):
+        await self.save("2026-01", 100)
+        stored = deepcopy(self.manager.store.data)
+        self.hass.config.time_zone = "Asia/Kathmandu"  # UTC+05:45
+        with self.assertLogs("energy_ledger_test", "WARNING") as logs:
+            self.assertFalse(await self.restarted())
+        self.assertIn("Asia/Kathmandu", logs.output[0])
+        self.assertEqual(self.manager.declined_zone, "Asia/Kathmandu")
+        self.assertEqual(self.entry.data["timezone"], "Europe/Istanbul")
+        self.assertEqual(self.manager.tz, TZ)
+        self.assertEqual(self.manager.store.data, stored)
+
+    async def test_failed_marker_write_keeps_the_saved_zone_until_next_start(self):
+        await self.save("2026-01", 100)
+        self.hass.config.time_zone = "Europe/London"
+        manager = self.manager_type(self.hass, self.entry)
+        manager.store.data = deepcopy(self.manager.store.data)
+        manager.store.fail_dirty_save = True
+        with self.assertLogs("energy_ledger_test", "WARNING"):
+            self.assertFalse(await manager.load())
+        self.assertEqual(self.entry.data["timezone"], "Europe/Istanbul")
+        self.assertEqual(manager.tz, TZ)
+        self.assertTrue(manager.projection_ready)
+
+    async def test_new_time_zone_without_bill_file_needs_no_rebuild(self):
+        self.hass.config.time_zone = "Europe/London"
+        manager = self.manager_type(self.hass, self.entry)
+        self.assertFalse(await manager.load())
+        self.assertEqual(self.entry.data["timezone"], "Europe/London")
+        self.assertIsNone(manager.store.data)
+
+
 class HomeAssistantErrorDouble(Exception):
     pass
 
@@ -647,7 +724,9 @@ class SetupHarness(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.hass = HassDouble()
         self.hass.data = {}
-        self.hass.config_entries = SimpleNamespace(async_forward_entry_setups=self.forward)
+        self.hass.config_entries.async_forward_entry_setups = self.forward
+        self.reloads = []
+        self.hass.config_entries.async_schedule_reload = self.reloads.append
         self.forwarded = []
         self.ir = IssueRegistryDouble()
         self.saves = []
@@ -656,8 +735,7 @@ class SetupHarness(unittest.IsolatedAsyncioTestCase):
         self.files = files = {}
         self.storage_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.storage_dir.cleanup)
-        self.hass.config = SimpleNamespace(
-            path=lambda *parts: os.path.join(self.storage_dir.name, *parts[1:]))
+        self.hass.config.path = lambda *parts: os.path.join(self.storage_dir.name, *parts[1:])
         self.hass.config_entries.async_entries = lambda domain: [self.entry]
 
         class RecordingStore(StoreDouble):
@@ -730,6 +808,16 @@ class SetupTests(SetupHarness):
                     StoreDouble.async_load = original
                 self.assertIn(("energy_ledger", "corrupt_storage_synthetic"), self.ir.issues)
                 self.assertEqual(self.saves, [])
+
+    async def test_home_assistant_time_zone_change_reloads_the_entry(self):
+        self.assertTrue(await self.setup({"records": [], "projection_version": const.PROJECTION_VERSION}))
+        [(event, listener)] = self.hass.listeners
+        self.assertEqual(event, "core_config_updated")
+        listener(None)  # Another setting changed.
+        self.assertEqual(self.reloads, [])
+        self.hass.config.time_zone = "Europe/London"
+        listener(None)
+        self.assertEqual(self.reloads, ["synthetic"])
 
     async def test_repaired_file_sets_up_and_clears_the_repair(self):
         with self.assertRaises(ConfigEntryErrorDouble):

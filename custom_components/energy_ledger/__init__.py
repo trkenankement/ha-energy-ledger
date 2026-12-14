@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.components.recorder.models import StatisticMeanType
 from homeassistant.components.recorder import get_instance
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryError, HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
@@ -24,7 +25,7 @@ from .const import (DOMAIN, ORPHAN_ISSUE_PREFIX, PLATFORMS, PROJECTION_VERSION, 
 from .ledger import (GAS_ENERGY_METRIC, GAS_ENERGY_UNIT, KINDS, LedgerWriteUnverified,
                      invalidate_excel_undo, merge_records, migrate_storage_data, new_excel_undo,
                      remove, require_reviewed_versions, restore_excel_undo, row_unit, statistics,
-                     upsert, validate_record, validate_storage_data)
+                     upsert, validate_record, validate_storage_data, validate_timezone)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -70,10 +71,10 @@ class LedgerManager:
         self.projected = {}
         self.projection_ready = False
         self._rebuild_task = None
+        self.declined_zone = None  # HA's zone, if unusable for months; memory only.
         self.last_resource = None  # Add-bill default; memory only.
 
     async def load(self):
-        self.tz = await self.hass.async_add_executor_job(ZoneInfo, self.entry.data["timezone"])
         stored = await self.store.async_load()
         data = {"records": []} if stored is None else validate_storage_data(stored, require_units=True)
         self.records = data["records"]
@@ -82,9 +83,45 @@ class LedgerManager:
         # setup must not clear statistics that an earlier installation of the
         # integration left in Recorder (they can still be adopted in Repairs).
         self.projection_ready = stored is None or data.get("projection_version") == PROJECTION_VERSION
+        self.tz = await self._follow_time_zone(has_file=stored is not None)
         if self.projection_ready:
             await self.publish()
         return not self.projection_ready
+
+    async def _follow_time_zone(self, *, has_file):
+        """Return the zone of month boundaries, following Home Assistant's setting.
+
+        Bills are month strings; their statistics are placed at local month
+        starts. A zone saved at setup would place every bill in the wrong
+        month once HA's zone changes, so adopt the new zone and rebuild.
+        """
+        saved = self.entry.data["timezone"]
+        current = self.hass.config.time_zone
+        if current not in (saved, self.declined_zone):
+            try:
+                # Constructing a ZoneInfo can read the tz database from disk.
+                tz = await self.hass.async_add_executor_job(ZoneInfo, current)
+                validate_timezone(dt_util.utcnow(), tz)
+            except (ValueError, KeyError, OSError):  # ZoneInfoNotFoundError is a KeyError.
+                self.declined_zone = current
+                _LOGGER.warning("Home Assistant's time zone %s does not use whole-hour UTC offsets "
+                                "at every month start; Energy Ledger keeps %s", current, saved)
+            else:
+                try:
+                    if has_file and self.projection_ready:
+                        # Drop the projection marker first: a restart before the
+                        # rebuild must still rebuild in the new zone.
+                        await self._write_verified(self._storage_data(self.records, self.excel_undo))
+                except LedgerWriteUnverified:
+                    _LOGGER.warning("Energy Ledger could not save its bill file and keeps the time "
+                                    "zone %s until the next start", saved, exc_info=True)
+                else:
+                    if has_file:
+                        self.projection_ready = False
+                    self.hass.config_entries.async_update_entry(
+                        self.entry, data={**self.entry.data, "timezone": current})
+                    return tz
+        return await self.hass.async_add_executor_job(ZoneInfo, saved)
 
     def storage_data(self):
         return self._storage_data(self.records, self.excel_undo) | {"projection_version": PROJECTION_VERSION}
@@ -254,7 +291,18 @@ class LedgerManager:
             journal = invalidate_excel_undo(self.excel_undo, records)
         # Persist both authoritative bills and undo in the same atomic write,
         # before clearing Recorder. An interrupted projection can be retried.
-        data = self._storage_data(records, journal)
+        await self._write_verified(self._storage_data(records, journal))
+        self.records = deepcopy(records)
+        self.excel_undo = deepcopy(journal)
+        self.projection_ready = False
+        # The bills are durable from here on. Summary states follow the ledger
+        # at once; Recorder statistics are a rebuildable projection and must
+        # never turn a successful save into an error shown to the user.
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+        if self.hass.is_running:
+            self._schedule_rebuild()
+
+    async def _write_verified(self, data):
         try:
             await self.store.async_save(data)
         except (OSError, HomeAssistantError) as err:
@@ -267,15 +315,6 @@ class LedgerManager:
             raise LedgerWriteUnverified("Ledger Store write could not be verified") from err
         if verified != data:
             raise LedgerWriteUnverified("Ledger Store write could not be verified")
-        self.records = deepcopy(records)
-        self.excel_undo = deepcopy(journal)
-        self.projection_ready = False
-        # The bills are durable from here on. Summary states follow the ledger
-        # at once; Recorder statistics are a rebuildable projection and must
-        # never turn a successful save into an error shown to the user.
-        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
-        if self.hass.is_running:
-            self._schedule_rebuild()
 
     def _schedule_rebuild(self):
         """Rebuild statistics after the caller releases the lock.
@@ -398,6 +437,14 @@ async def async_setup_entry(hass, entry):
 
         entry.async_on_unload(async_at_started(hass, start_migration))
     entry.async_on_unload(async_track_time_change(hass, manager.refresh, minute=5, second=0))
+
+    @callback
+    def core_config_updated(_event):
+        # A new HA time zone takes effect without a restart; setup adopts it.
+        if hass.config.time_zone not in (entry.data["timezone"], manager.declined_zone):
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, core_config_updated))
     return True
 
 
