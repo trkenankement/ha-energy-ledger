@@ -157,7 +157,7 @@ Excel files use Home Assistant's authenticated upload endpoint and are parsed on
 
 Local does **not** mean admin-only or encrypted. Other Home Assistant users and clients that can read states can see the totals, bill counts and latest periods. Recorder history created by 0.2.x and old backups may still contain complete bill attributes. Configuration forms rely on Home Assistant's administrator permissions. The private file mode protects the raw ledger from other host users where supported; it does not change Recorder, past backups or Home Assistant read permissions. Protect Home Assistant access, host files and backups; never publish real bills, `.storage`, credentials or backup archives.
 
-Removing the integration does not automatically purge its stored bills or Recorder history.
+Removing the integration does not automatically purge its stored bills or Recorder history. If you add it again, the new, empty ledger keeps that history, and Settings > Repairs offers to adopt the bills of the earlier installation.
 
 ## 6. Limits and troubleshooting
 

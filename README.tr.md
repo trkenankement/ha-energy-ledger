@@ -157,7 +157,7 @@ Excel dosyası HA'nın kimlik doğrulamalı yükleme noktasıyla HA sunucusuna g
 
 Yerel saklama, yalnız yöneticinin görebildiği veya şifrelenmiş saklama anlamına **gelmez**. Durumları okuyabilen diğer HA kullanıcıları ve istemcileri toplamları, fatura sayılarını ve son dönemleri görebilir. 0.2.x ile oluşmuş Recorder geçmişi ve eski yedekler tam fatura özelliklerini hâlâ içerebilir. Yapılandırma formları HA'nın yönetici yetkilerine dayanır. Defter dosyası HA'nın özel dosya moduyla yazılır; bu Recorder'ı, önceki yedekleri ve HA'daki okuma yetkilerini değiştirmez. HA erişimini, dosyaları ve yedekleri koruyun; gerçek faturaları, `.storage` klasörünü, parolaları veya yedek arşivlerini yayımlamayın.
 
-Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini kendiliğinden silmez.
+Entegrasyonu kaldırmak kayıtları ve Recorder geçmişini kendiliğinden silmez. Yeniden eklerseniz yeni ve boş defter bu geçmişi korur; Ayarlar > Onarımlar önceki kurulumun faturalarını almayı önerir.
 
 ## 6. Sınırlar ve sorun giderme
 

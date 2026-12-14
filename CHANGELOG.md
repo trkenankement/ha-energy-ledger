@@ -12,6 +12,10 @@
 - The smoke tests cover the Excel import end to end: a filled-in template is posted to Home Assistant's file upload endpoint, taken through the review step and saved, then the bills, the undo journal, the sensors and the statistics are checked.
 - Dependabot, GitHub Actions sürümlerini haftada bir, tek bir toplu güncelleme olarak ve yalnızca en az beş günlük sürümler için önerir.
 - Dependabot proposes GitHub Actions updates weekly, as one grouped pull request and only for releases at least five days old.
+- Fatura ekle formu da dönemi Excel ve yapıştırılan metin gibi 2026/01 ve 01.2026 biçimlerinde kabul eder.
+- The Add bill form accepts the periods 2026/01 and 01.2026, like Excel and pasted text.
+- Excel aktarım formu, HACS kurulumunda bulunmayan bir depo yolunu göstermek yerine hazır şablonun indirme bağlantısını verir.
+- The Excel import form links the template for download instead of naming a repository path that HACS installations do not have.
 
 ## 0.7.1
 
