@@ -1,8 +1,13 @@
 """Smoke tests against a real Home Assistant: setup, one bill, restart, repairs, unload."""
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
 import json
 from pathlib import Path
 from unittest.mock import patch
+from xml.sax.saxutils import escape
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import aiohttp
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
@@ -35,6 +40,43 @@ SENSOR_UNIQUE_IDS = {
     for metric in ("consumption", "cost")
 } | {f"{DOMAIN}_gas_consumption_kwh"}
 ELECTRICITY_IDS = {f"{DOMAIN}:electricity_consumption", f"{DOMAIN}:electricity_cost"}
+
+
+def filled_template():
+    """The repository's Excel template with two bills typed in, as an upload would send it.
+
+    Two months back is a valid bill period in every time zone.
+    """
+    today = datetime.now(UTC)
+    serial = today.year * 12 + today.month - 3
+    month = f"{serial // 12}-{serial % 12 + 1:02d}"
+    template = Path(__file__).resolve().parents[1] / "examples" / "fatura-sablonu.xlsx"
+    with ZipFile(template) as book:
+        parts = {name: book.read(name) for name in book.namelist()}
+    sheet = parts["xl/worksheets/sheet1.xml"].decode()
+
+    def text(ref, value, style=""):
+        return f'<c r="{ref}"{style} t="inlineStr"><is><t>{escape(value)}</t></is></c>'
+
+    for number, (kind, unit, usage, cost) in {2: ("Elektrik", "kWh", "210", "640.25"),
+                                              3: ("Su", "m³", "6", "396")}.items():
+        empty = (f'<row r="{number}"><c r="B{number}" s="2" t="n"></c>'
+                 f'<c r="D{number}" s="3"/><c r="E{number}" s="3"/></row>')
+        assert empty in sheet
+        sheet = sheet.replace(empty, (
+            f'<row r="{number}">{text(f"A{number}", kind)}{text(f"B{number}", month, ' s="2"')}'
+            f'{text(f"C{number}", unit)}<c r="D{number}" s="3"><v>{usage}</v></c>'
+            f'<c r="E{number}" s="3"><v>{cost}</v></c></row>'))
+    parts["xl/worksheets/sheet1.xml"] = sheet.encode()
+    buffer = BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as book:
+        for name, data in parts.items():
+            book.writestr(name, data)
+    return month, buffer.getvalue()
+
+
+# Built at import time: file I/O inside a test would run in the event loop.
+WORKBOOK_MONTH, WORKBOOK = filled_template()
 
 
 def previous_month():
@@ -316,3 +358,53 @@ async def test_ledger_follows_home_assistant_time_zone(hass, hass_storage):
     assert starts[istanbul_start] == 30
     assert min(starts) == istanbul_start - timedelta(hours=1)
     assert float(entity_state(hass, f"{DOMAIN}_electricity_consumption").state) == 30
+
+
+async def test_excel_import_uploads_reviews_and_records_bills(hass, hass_client, hass_storage):
+    """Upload a filled template through file_upload, review it and save it."""
+    entry = add_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    form = aiohttp.FormData()
+    form.add_field("file", WORKBOOK, filename="faturalar.xlsx",
+                   content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    client = await hass_client()
+    response = await client.post("/api/file_upload", data=form)
+    assert response.status == 200
+    file_id = (await response.json())["file_id"]
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "import_excel"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "import_excel"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"workbook": file_id})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "import_confirm"
+    assert result["errors"] == {}
+    placeholders = result["description_placeholders"]
+    assert (placeholders["count"], placeholders["replaced"], placeholders["warning"]) == ("2", "0", "")
+    assert placeholders["summary"] == (f"{WORKBOOK_MONTH} · Electricity · 210 kWh · 640.25 TRY\n\n"
+                                       f"{WORKBOOK_MONTH} · Water · 6 m³ · 396.00 TRY")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    stored = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]
+    assert [(row["kind"], row["month"], row["consumption"], row["cost"]) for row in stored["records"]] == [
+        ("electricity", WORKBOOK_MONTH, "210", "640.25"), ("water", WORKBOOK_MONTH, "6", "396")]
+    # An Excel import can be undone.
+    assert len(stored["excel_undo"]["changes"]) == 2
+    assert float(entity_state(hass, f"{DOMAIN}_electricity_consumption").state) == 210
+    assert float(entity_state(hass, f"{DOMAIN}_water_cost").state) == 396
+    _, sums = await electricity_statistics(hass)
+    assert sums == {f"{DOMAIN}:electricity_consumption": 210, f"{DOMAIN}:electricity_cost": 640.25}
+
+    # The upload is consumed: the same file id cannot be imported twice.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "import_excel"})
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"workbook": file_id})
+    assert result["step_id"] == "import_excel"
+    assert result["errors"] == {"base": "invalid_workbook"}
