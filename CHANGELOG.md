@@ -6,6 +6,8 @@
 - Removing and re-adding the integration no longer wipes the Energy statistics: a new, empty ledger does not clear them on first setup. If a bill file from an earlier installation that holds bills is found, Repairs offers to adopt it: the bills are copied into the current ledger, verified by reading them back, and the statistics are rebuilt from them. The old file is only read; it is never changed or deleted.
 - Saat dilimi artık kurulumda sabitlenmez, Home Assistant ayarını izler. Saat dilimi değiştirildiğinde faturalar Ay görünümünde bir aya kaymaz: defter yeni saat dilimini doğrular, kaydeder ve istatistikleri yeni saat diliminin ay başlarına göre yeniden oluşturur. Tam saatlik UTC farkı kullanmayan bir saat dilimi seçilirse defter önceki saat dilimini korur ve günlüğe bir uyarı yazar.
 - The time zone is no longer fixed at setup; it follows Home Assistant's setting. After a time zone change bills no longer shift by a month in the Month view: the ledger validates and saves the new zone and rebuilds the statistics at its month starts. If the new zone does not use whole-hour UTC offsets, the ledger keeps its previous zone and logs a warning.
+- CI, duman testlerini ayrıca en yeni pytest-homeassistant-custom-component ve onun sabitlediği en yeni Home Assistant ile de çalıştırır. Bu iş yalnızca bilgi amaçlıdır; başarısız olursa iş akışını durdurmaz.
+- CI also runs the smoke tests against the newest pytest-homeassistant-custom-component and the Home Assistant it pins. That job is informational: a failure there does not fail the workflow.
 
 ## 0.7.1
 

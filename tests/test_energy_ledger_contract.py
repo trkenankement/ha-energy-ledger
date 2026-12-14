@@ -177,6 +177,14 @@ class ContractTests(unittest.TestCase):
         self.assertIn("single_instance_allowed", smoke)
         self.assertIn('"next_step_id": "record"', smoke)
 
+    def test_ci_also_runs_smoke_tests_against_newest_home_assistant_without_blocking(self):
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        latest = workflow.split("\n  smoke-latest:\n", 1)[1]
+        self.assertIn("continue-on-error: true", latest)
+        self.assertIn("pip install --upgrade pytest-homeassistant-custom-component\n", latest)
+        self.assertNotIn("pytest-homeassistant-custom-component==", latest)
+        self.assertIn("working-directory: tests_ha", latest)
+
 
 if __name__ == "__main__":
     unittest.main()
